@@ -4,6 +4,12 @@ import './shell.css';
 import { flows } from './journey';
 import { markCrossNavigation } from './navHistory';
 import { ErrorBoundary } from './ErrorBoundary';
+import { identifyUser, resetUser } from './posthog';
+import { UT_ENABLED } from './ut/env';
+import { lazy, Suspense } from 'react';
+
+// UT 배포(VITE_UT_MODE=1)에서만 UT 패널과 수집 코드를 불러온다. 일반 배포에는 들어가지 않는다.
+const UtHost = UT_ENABLED ? lazy(() => import('./ut/UtHost').then(m => ({ default: m.UtHost }))) : null;
 
 // Full-screen host. The prototype always fills the device it runs on — phone,
 // tablet or desktop — at real CSS pixels; each screen lays itself out for the
@@ -32,6 +38,8 @@ function App() {
     const message = (e: MessageEvent) => {
       if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
       if (e.data?.type === 'plotto:kbfit') { setFit(!!e.data.on); return; }
+      if (e.data?.type === 'plotto:authenticated' && typeof e.data.userId === 'string' && e.data.userId) { identifyUser(e.data.userId); return; }
+      if (e.data?.type === 'plotto:logout') { resetUser(); return; }
       if (e.data?.type === 'plotto:kbdebug') { setDbgFrame(`screen: own=${e.data.own} fromShell=${e.data.fromShell}`); return; }
       if (e.data?.type === 'plotto:navigate') {
         const map: Record<number, string> = e.data.stage ? { 2: 'intervention', 3: 'proposal', 4: 'booking', 5: 'session' } : { 1: 'project', 2: 'feedback', 3: 'classification' };
@@ -80,6 +88,7 @@ function App() {
   return (
     <>
       <iframe className="app-frame" ref={frame} title="Plotto" src={initial} allow="microphone; camera; autoplay" style={box ? { top: box.top, height: box.height, bottom: 'auto' } : undefined} />
+      {UtHost && <ErrorBoundary label="ut"><Suspense fallback={null}><UtHost frame={frame} /></Suspense></ErrorBoundary>}
       {debug && <div style={{ position: 'fixed', top: 54, left: 8, right: 8, zIndex: 99999, background: '#000c', color: '#9f9', font: '11px/1.4 monospace', padding: 6, pointerEvents: 'none', whiteSpace: 'pre-wrap' }}>{dbg || 'shell: waiting for keyboard'}{'\n'}{dbgFrame || 'screen: no message yet'}</div>}
     </>
   );

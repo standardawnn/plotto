@@ -1,0 +1,103 @@
+/**
+ * 앱이 이미 저장하는 상태를 읽기만 한다(같은 출처의 iframe 과 셸은 저장소를 공유한다).
+ * 성공 조건은 이 값과 화면 이동으로만 판정한다. 앱 화면 코드나 디자인은 바꾸지 않는다.
+ * 읽는 규칙은 src/workStatus.ts 와 같다(부작용 없이 읽도록 따로 구현).
+ */
+export const REVIEW_KEY = 'plotto-demo:v1:marketing:seoyeon:review:plan-v1:plan-v2';
+const LEGACY_REVIEW_KEY = 'plotto-document-revision-v2';
+const WORK_KEY = 'plotto-work-status-v1';
+const JOURNEY_KEY = 'plotto-journey';
+const MESSAGES_KEY = 'plotto-messages-v1';
+
+export type Review = { reviewed: boolean[]; applied: boolean[]; completedAt?: string };
+export type AppSnapshot = {
+  onboarded: boolean;
+  projects: string[];
+  reviewedCount: number;
+  revisionCompleted: boolean;
+  sharedWith: string[];
+  marketChatTouchedAt: string | null;
+  sessionProposed: boolean;
+  sessionTime: string | null;
+  sessionFinished: boolean;
+  briefingChecked: boolean;
+};
+
+const json = <T,>(s: string | null, fallback: T): T => { try { return (JSON.parse(s || 'null') as T) ?? fallback; } catch { return fallback; } };
+const ls = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const ss = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
+
+export function readReview(): Review | null {
+  let best: Review | null = null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || '';
+      if (!k.startsWith('plotto-demo:v1:') || !k.includes(':review:')) continue;
+      const v = json<Review | null>(localStorage.getItem(k), null);
+      if (!v || !Array.isArray(v.reviewed)) continue;
+      if (!best || (v.completedAt || '') > (best.completedAt || '')) best = v;
+    }
+  } catch { /* unavailable */ }
+  return best ?? json<Review | null>(ls(LEGACY_REVIEW_KEY), null);
+}
+
+export function snapshot(): AppSnapshot {
+  const review = readReview();
+  const journey = json<Record<string, unknown>>(ss(JOURNEY_KEY), {});
+  const work = json<Record<string, unknown>>(ss(WORK_KEY), {});
+  const messages = json<{ ai?: Record<string, { lastAt?: string }> }>(ls(MESSAGES_KEY), {});
+  return {
+    onboarded: !!ls('plotto-nickname') || !!ls('plotto-projects'),
+    projects: json<string[]>(ls('plotto-projects'), []),
+    reviewedCount: review?.reviewed.filter(Boolean).length ?? 0,
+    revisionCompleted: !!review?.completedAt,
+    sharedWith: Array.isArray(journey.sharedWith) ? (journey.sharedWith as string[]) : [],
+    marketChatTouchedAt: messages.ai?.market?.lastAt ?? null,
+    sessionProposed: !!work.sessionProposed,
+    sessionTime: typeof journey.sessionTime === 'string' ? journey.sessionTime : null,
+    sessionFinished: !!journey.sessionFinished,
+    briefingChecked: !!work.briefingChecked,
+  };
+}
+
+// ---- 시작 상태 복구에 쓰는 쓰기 함수 (앱이 쓰는 형식 그대로) ----
+export function clearAppStorage() {
+  const keep = (k: string) => k === 'plotto-view' || k === 'plotto-onb-reset' || k === 'plotto-hb';
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith('plotto') && !keep(k)) keys.push(k); }
+      keys.forEach(k => store.removeItem(k));
+    } catch { /* unavailable */ }
+  }
+}
+export function writeOnboarded() {
+  try {
+    if (!localStorage.getItem('plotto-nickname')) localStorage.setItem('plotto-nickname', '서연');
+    if (!localStorage.getItem('plotto-projects')) localStorage.setItem('plotto-projects', JSON.stringify(['마케팅 프로젝트', '청년 도움 프로젝트', '자원순환프로젝트', '아동자립캠프']));
+  } catch { /* ignore */ }
+}
+export function writeRevisionCompleted() {
+  const now = new Date().toISOString();
+  const done = (v: Review | null): Review => {
+    const n = Math.max(v?.reviewed.length ?? 0, 3);
+    return { reviewed: Array(n).fill(true), applied: Array(n).fill(true), completedAt: v?.completedAt ?? now };
+  };
+  try {
+    const keys = [REVIEW_KEY];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('plotto-demo:v1:') && k.includes(':review:') && !keys.includes(k)) keys.push(k); }
+    keys.forEach(k => localStorage.setItem(k, JSON.stringify(done(json<Review | null>(localStorage.getItem(k), null)))));
+  } catch { /* ignore */ }
+}
+function patchJourney(patch: Record<string, unknown>) {
+  try { sessionStorage.setItem(JOURNEY_KEY, JSON.stringify({ ...json<Record<string, unknown>>(ss(JOURNEY_KEY), {}), ...patch })); } catch { /* ignore */ }
+}
+function patchWork(patch: Record<string, unknown>) {
+  try { sessionStorage.setItem(WORK_KEY, JSON.stringify({ ...json<Record<string, unknown>>(ss(WORK_KEY), {}), ...patch })); } catch { /* ignore */ }
+}
+export const writeShared = (names: string[]) => patchJourney({ sharedWith: names });
+export const writeSessionProposed = () => patchWork({ sessionProposed: true });
+export const writeSessionFinished = () => {
+  const j = json<Record<string, unknown>>(ss(JOURNEY_KEY), {});
+  patchJourney({ sessionTopic: j.sessionTopic ?? 'AI 서비스 사례와 원문 출처 검토', sessionTime: j.sessionTime ?? '오후 7:00', sessionFinished: true });
+};

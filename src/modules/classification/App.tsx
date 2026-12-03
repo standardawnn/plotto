@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { captureEvent, logAppOutcome } from '../../posthog'
 import { useDemo, openFile } from '../../demo/useDemo'
 import { ConfirmDialog } from '../../demo/DemoUI'
 import { confirmFeedback, feedbackOf, fileById, nameOf, roleOf, suggestionsFor } from '../../demo/demoStore'
@@ -109,6 +110,11 @@ export default function App() {
         onConfirm={() => {
           const r = confirmFeedback(sc, projectId, drafts.map((d, i) => ({ recipientId: d.recipientId, draft: messages[i] ?? d.draft, evidenceFileIds: d.evidenceFileIds })))
           if (!r.ok) { setError(r.error); return }
+          if (!r.duplicate) {
+            const recipientCount = r.value.length
+            captureEvent('feedback_delivery_confirmed', { recipient_count: recipientCount })
+            logAppOutcome('feedback delivery confirmed', { recipient_count: recipientCount })
+          }
           setAsking(false); setSent(true)
         }}>
         {drafts.map((d, i) => <p key={d.recipientId}><b>{nameOf(sc, d.recipientId)} ({roleOf(sc, projectId, d.recipientId)})</b><br />{messages[i] ?? d.draft}</p>)}

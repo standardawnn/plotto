@@ -8,6 +8,7 @@ import ProposalSheet from "./ProposalSheet";
 import { appBack, pushNav, setNavHere, useNav } from "../../../navHistory";
 import { useKeyboardInset, type ChromeRender } from "./ui";
 import ChatShell, { UserBubble } from "./ChatShell";
+import { utMark } from "../../../ut/mark";
 
 const sparkle = "/assets/briefing/68c56.svg";
 
@@ -27,6 +28,7 @@ export default function AiChat({ taskId, onBack, chrome }: { taskId: string; onB
   const kb = useKeyboardInset();
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { utMark("ai_task_opened", { task: taskId }); }, [taskId]); // UT 신호(화면 변화 없음)
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [rec.messages.length, busy, kb]);
 
   const suggestions = suggestionsFor(taskId, rec.stage);

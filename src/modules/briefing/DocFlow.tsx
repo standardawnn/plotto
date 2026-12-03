@@ -1,4 +1,5 @@
 import { recordJourney } from "../../journey";
+import { captureEvent, logAppOutcome } from "../../posthog";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import DocumentReview, { type ReviewItem } from "./DocumentReview";
@@ -62,6 +63,11 @@ function ScenarioDocFlow({ s, sc, onClose }: { s: number; sc: Scenario; onClose:
     });
     const r = saveVersion(sc, { baseFileId: current.id, sections, source: "apply" });
     if (!r.ok) return r.error;
+    if (!r.duplicate) {
+      const appliedSectionCount = applied.filter(Boolean).length;
+      captureEvent("plan_revision_saved", { applied_section_count: appliedSectionCount });
+      logAppOutcome("plan revision saved", { applied_section_count: appliedSectionCount });
+    }
     setSaved(r.value);
     setStep("done");
     return null;
@@ -176,6 +182,7 @@ export function Share({ s, sc, file, candidates, onBack, onFinish }: { s: number
     const recipientIds = candidates.filter((_, i) => picked[i]);
     const r = confirmShare(sc, { fileId: file.id, recipientIds });
     if (!r.ok) { setError(r.error); return; }
+    if (!r.duplicate) captureEvent("document_shared", { recipient_count: recipientIds.length });
     setError("");
     setSent(true);
     recordJourney({ sharedWith: recipientIds.map(id => nameOf(sc, id)) });

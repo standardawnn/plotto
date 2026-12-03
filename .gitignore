@@ -5,3 +5,4 @@ dist/
 .env*
 _backup/
 _sheet.png
+.ut-data/

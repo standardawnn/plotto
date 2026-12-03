@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { mmddCompact, mmddDay } from '../../today'
 import { go, recordJourney } from '../../journey'
+import { utMark } from '../../ut/mark'
 
 const assetPathPrefix = "/stage5/assets"
 
@@ -517,6 +518,7 @@ const initialSessionSeconds = 11 * 60 + 41
 type SessionStage = "intro" | "delivery" | "files" | "character" | "complete"
 
 function Session({ onBack }: { onBack: () => void }) {
+  useEffect(() => { utMark("session_room_opened") }, []) // UT 신호(화면 변화 없음)
   const [expanded, setExpanded] = useState(true)
   const [muted, setMuted] = useState(false)
   const [camera, setCamera] = useState(true)
