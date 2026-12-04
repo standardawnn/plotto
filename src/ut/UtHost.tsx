@@ -109,7 +109,9 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     f.style.transition = 'opacity .18s'; f.style.opacity = '0.0';
     const show = () => { f.style.opacity = '1'; };
     f.addEventListener('load', show, { once: true }); window.setTimeout(show, 3500);
-    f.src = src;
+    // 같은 주소로 src 만 다시 쓰면 앱이 이전 화면 기록(history.state)을 그대로 복원해 직전 화면(예: 문서 검토)으로 돌아간다.
+    // replace 로 이동하면 기록이 새로 시작되어 시작 상태의 홈에서 열린다.
+    try { const w = f.contentWindow; if (w) { const u = new URL(src, location.href); u.searchParams.set('ut_fresh', String(Date.now())); w.location.replace(u.href); } else f.src = src; } catch { f.src = src; }
   }, [frame]);
   /** 앱(mobile.html)이 이미 열려 있는지 */
   const appOpen = () => { try { return !!frame.current?.contentWindow?.location.pathname.includes('mobile.html'); } catch { return false; } };

@@ -32,14 +32,16 @@ const NAMES: Record<string, string> = { yujin: '유진', taehun: '태훈' };
 const nm = (ids: string[]) => ids.map(i => NAMES[i] ?? i).join('·');
 const visited = (c: Ctx, test: (k: string) => boolean) => c.log.locs.some(l => test(l.k));
 const OTHER_AI = ['review', 'target', 'direction'];
-const PROPOSAL = 'ai:market:proposal';
+const PROPOSAL = 'ai:market:proposal';       // 경로 A: 브리핑 > AI 대화(AI 서비스 시장 현황 분석)에서 열리는 제안 시트
+const PROPOSAL_FLOW = 'flow:proposal';       // 경로 B: 프로젝트 화면 > AI 개입 > 공동세션 제안(같은 제안 내용, 별도 화면)
+const isProposal = (k: string) => k === PROPOSAL || k === PROPOSAL_FLOW;
 const VIEW_MS = 3000;
 
 /** 제안 시트를 열어 둔 가장 긴 연속 시간(ms). 시트를 연 뒤 다음 위치로 바뀐 시각(없으면 지금)까지. */
 function proposalDwell(c: Ctx): number {
   let best = 0;
   const l = c.log.locs;
-  for (let i = 0; i < l.length; i++) if (l[i].k === PROPOSAL) {
+  for (let i = 0; i < l.length; i++) if (isProposal(l[i].k)) {
     const end = i + 1 < l.length ? Date.parse(l[i + 1].at) : c.now;
     best = Math.max(best, end - Date.parse(l[i].at));
   }
@@ -52,7 +54,10 @@ export function evaluate(goal: GoalId, c: Ctx): Evaluation {
   switch (goal) {
     case 'meeting_changes_viewed': {
       const n = s.reviewed.filter(Boolean).length;
-      return { met: n > 0, parts: { changes_viewed: n > 0 }, facts: [`문서 검토에서 확인한 수정 의견: ${n}/${s.reviewed.length || 3}개`], detail: { reviewed_count: n, reviewed: s.reviewed } };
+      const l = log.locs; let dwell = 0;
+      for (let i = 0; i < l.length; i++) if (l[i].k === 'doc:review') dwell = Math.max(dwell, (i + 1 < l.length ? Date.parse(l[i + 1].at) : c.now) - Date.parse(l[i].at));
+      const reached = l.some(x => x.k === 'doc:review');
+      return { met: n > 0, parts: { changes_viewed: n > 0 }, facts: [`문서 검토에서 확인한 수정 의견: ${n}/${s.reviewed.length || 3}개`, `수정 제안 비교 화면 도착: ${reached ? `예(체류 ${Math.round(dwell / 1000)}초, 의견은 열지 않음 = 읽음 표시 없음)` : '아니오'}`], detail: { reviewed_count: n, reviewed: s.reviewed, compare_screen_reached: reached, compare_dwell_ms: dwell } };
     }
     case 'status_and_share': {
       const latest = s.savedVersionIds[s.savedVersionIds.length - 1] ?? null;
@@ -74,25 +79,31 @@ export function evaluate(goal: GoalId, c: Ctx): Evaluation {
       return { met: ok, parts: { report_opened: ok }, facts: [`'AI 서비스 시장 현황 분석' 대화 열기: ${ok ? '예' : '아니오'}`], detail: { via: log.marks.some(m => m.name === 'ai_task_opened') ? 'ai_chat' : 'location' } };
     }
     case 'support_found': {
-      const opened = s.sessionProposed && (visited(c, k => k === PROPOSAL));
+      // 경로 A 는 앱이 저장하는 제안 상태(sessionProposed)와 시트 열림을 함께 요구한다. 경로 B 의 화면은 제안 화면 자체이므로 화면 도착으로 인정한다
+      // (이 화면은 제안 상태를 저장하지 않는다). 어느 쪽이든 제안 화면을 3초 이상 보고 있어야 확인으로 본다.
+      const viaChat = s.sessionProposed && visited(c, k => k === PROPOSAL);
+      const viaFlow = visited(c, k => k === PROPOSAL_FLOW);
+      const opened = viaChat || viaFlow;
       const viewed = opened && proposalDwell(c) >= VIEW_MS;
       return {
         met: opened && viewed,
         parts: { support_discovered: opened, support_viewed: viewed },
         facts: [`AI 대화가 공동세션 제안에 도달: ${s.sessionProposed ? '예' : '아니오'}`, `제안 시트를 직접 열어 확인: ${opened ? '예' : '아니오'}`, `제안 시트를 3초 이상 확인: ${viewed ? '예' : '아니오'}`],
-        detail: { proposed: s.sessionProposed, sheet_opened: opened, dwell_ms: proposalDwell(c) },
+        detail: { proposed: s.sessionProposed, sheet_opened: opened, dwell_ms: proposalDwell(c), route: viaChat ? 'ai_chat' : viaFlow ? 'project_ai_intervention' : null },
       };
     }
     case 'session_booked_and_entered': {
       const room = log.marks.some(m => m.name === 'session_room_opened');
       const ids = s.participants;
-      const partner = !!ids && ids.includes('tae') && !ids.includes('yu');
       const booked = !!s.sessionTime;
+      // 참여자 선택값은 메시지 화면(프로필·단체방·AI 대화 제안 시트)에서 들어올 때만 저장된다. 제안 화면(AI 개입)에서 들어온 예약은
+      // 앱이 태훈님으로 고정(예약 화면 문구도 "태훈님께")이라 저장값이 없다 → 예약이 되었고 저장값이 없으면 태훈으로 본다. 유진이 포함되면 오답이다.
+      const partner = ids ? ids.includes('tae') && !ids.includes('yu') : booked;
       return {
         met: partner && booked && room,
         parts: { partner_selected: partner, schedule_set: booked, session_entered: room },
         facts: [`예약한 일정: ${s.sessionTime ?? '없음'}`, `함께할 팀원: ${ids ? ids.map(i => (i === 'tae' ? '태훈' : '유진')).join('·') : '기록 없음'}`, `공동세션 화면 진입: ${room ? '예' : '아니오'}`],
-        detail: { session_time: s.sessionTime, participants: ids, room_opened: room },
+        detail: { session_time: s.sessionTime, participants: ids, room_opened: room, partner_basis: ids ? 'saved_selection' : 'app_fixed_partner_taehun' },
       };
     }
     case 'session_result_checked': {
@@ -120,6 +131,7 @@ export function similarVisit(goal: GoalId, loc: Loc, c: Ctx): Wrong | null {
       return null;
     case 'report_resumed':
     case 'support_found':
+      if (goal === 'report_resumed' && k.startsWith('home:sheet:plan')) return { kind: 'similar_plan_sheet', label: "홈의 '기획안 수정하기' 업무 시트(기획안 작업이지 기업분석 보고서 작업이 아님)" };
       if (aiId && OTHER_AI.includes(aiId)) return { kind: 'other_ai_task', label: `다른 AI 대화(${loc.label})` };
       if (goal === 'support_found' && team) return { kind: 'team_chat_instead_of_ai', label: '팀 대화방에서 직접 문의(AI 제안을 찾는 경로가 아님)' };
       return null;
