@@ -50,6 +50,15 @@ async function socialLogin(provider) {
  } catch { error.textContent = '연결하지 못했어요. 잠시 후 다시 시도해 주세요.'; }
 }
 document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
+// UT 참여자(동의 후 UT 상태가 저장된 기기)에게만: 계정 없이 체험하는 입구. 일반 사용자 화면에는 나타나지 않는다.
+(() => {
+ let ut = false;
+ try { ut = !!localStorage.getItem('ut.plotto.state.v1'); } catch { ut = false; }
+ if (!ut) return;
+ const button = document.getElementById('login-kakao');
+ button.insertAdjacentHTML('afterend', '<button class="social-button" id="login-ut-guest" type="button">로그인 없이 체험하기</button>');
+ document.getElementById('login-ut-guest').onclick = () => { try { localStorage.setItem('ut.plotto.guest', '1'); } catch { /* ignore */ } show('name'); };
+})();
 
 // ---- 온보딩 진행 상태: 사용자 정보(user_metadata.plotto_onboarding)에 저장한다. 동의 저장과 같은 방식이라 다른 기기에서도 이어진다 ----
 let onboardingState = { step: 'name', done: false };
