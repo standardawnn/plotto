@@ -1,16 +1,21 @@
 /**
  * 원격 UT 진행 화면(셸 위에 겹치는 안내 패널). 기존 UT 퀘스트 패널(ut-quest/ut-card)의 모양을 그대로 쓴다.
  * 앱 화면(iframe)의 디자인·인터랙션은 바꾸지 않고, 클릭·화면 이동·저장 상태만 읽는다.
+ *
+ * 흐름: 데이터 수집 동의 → Session Replay 동의 → (지원 시) 화면 녹화 동의 → 안내 → 준비 단계(테스트 로그인·프로젝트 진입, 지표 제외)
+ *       → T01~T06 → 사후 설문 → 서버 저장 확인 → 종료
+ * 참여자 화면에는 정답·성공 조건·판정 결과가 없다(번들에도 서술형 정답 키워드가 없다).
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { DIFFICULTY_LABELS, DIFFICULTY_QUESTION, SCENARIO_INTRO, SURVEY, SURVEY_VERSION, UT_TASKS, type UtTask } from '../../shared/ut/tasks.js';
+import { DIFFICULTY_LABELS, DIFFICULTY_QUESTION, DONT_KNOW_ANSWER, CONSENT_VERSION, NA_LABEL, NA_VALUE, RECORDING_RETENTION_DAYS_DEFAULT, SCENARIO_INTRO, SURVEY, SURVEY_VERSION, UT_TASKS, type UtTask } from '../../shared/ut/tasks.js';
 import { maskPersonalInfo } from '../../shared/ut/events.js';
 import { snapshot, type AppSnapshot } from './appState';
-import { applyStartState } from './startState';
-import { PRE_SATISFIABLE, evaluate, similarVisit, stateWrongs, type Ctx } from './criteria';
+import { HOME_URL, ONBOARDING_URL, applyStartState } from './startState';
+import { evaluate, similarVisit, stateWrongs, type Ctx } from './criteria';
 import { homeChip, readLoc, type Loc } from './location';
-import { bindState, emit, flush, flushOnExit, getScreen, initPosthog, onSync, setScreen, syncStatus } from './tracker';
-import { consumeResetParam, loadState, saveState, type TaskRun, type UtState } from './store';
+import { bindState, emit, flush, flushOnExit, getScreen, initPosthog, lastSyncError, onSync, pendingCount, setScreen, stopReplay, syncStatus, verifySaved } from './tracker';
+import { consumeResetParam, loadState, saveState, uuid, type TaskRun, type UtState } from './store';
+import { onRec, recInfo, recordingSupported, resumeUploads, startRecording, stopRecording } from './recorder';
 import { POSTHOG_KEY } from './env';
 import './ut.css';
 
@@ -18,10 +23,35 @@ consumeResetParam();
 const linkMode = (() => { const m = new URLSearchParams(location.search).get('mode'); return m === 'free' ? 'free' : m === 'task' ? 'task' : null; })();
 const initial = loadState();
 bindState(initial);
-if (initial.consentAt) initPosthog(initial);
+if (initial.consentAt && initial.phase !== 'consent' && initial.phase !== 'declined') initPosthog(initial);
 
-type Draft = { difficulty: number | null; answer: string };
-type RunWithBase = TaskRun;
+// ---- 재접속: 탭을 닫았다 다시 열면 sessionStorage(앱 진행 상태)가 비므로 백업에서 복원한다(새로고침만 한 경우는 그대로) ----
+const BACKUP_KEYS = ['plotto-journey', 'plotto-work-status-v1', 'plotto-session-participants-v1'] as const;
+const BACKUP_LS = 'ut.plotto.appbackup.v1';
+function readBackup(): Record<string, string> { try { return JSON.parse(localStorage.getItem(BACKUP_LS) || '{}'); } catch { return {}; } }
+function saveBackup() {
+  try {
+    const b: Record<string, string> = {};
+    for (const k of BACKUP_KEYS) { const v = sessionStorage.getItem(k); if (v) b[k] = v; }
+    const next = JSON.stringify(b);
+    if (next !== (localStorage.getItem(BACKUP_LS) || '{}')) localStorage.setItem(BACKUP_LS, next);
+  } catch { /* ignore */ }
+}
+const restored: string[] = [];
+if (initial.consentAt && ['prep', 'task', 'feedback'].includes(initial.phase)) {
+  const b = readBackup();
+  for (const k of BACKUP_KEYS) { try { if (b[k] && !sessionStorage.getItem(k)) { sessionStorage.setItem(k, b[k]); restored.push(k); } } catch { /* ignore */ } }
+}
+
+type Draft = { difficulty: number | null; answer: string; kind?: 'typed' | 'dont_know'; openedAt?: string };
+const MARKETING = '마케팅 프로젝트';
+const MAX_ATTEMPTS = 3;
+const PREP_STEPS = [
+  "로그인 화면에서 '테스트용 로그인'을 눌러 주세요.",
+  '이름은 그대로 두거나 바꾸고 다음으로 넘어가 주세요.',
+  "프로젝트 출처는 '예시 프로젝트'를 선택해 주세요.",
+  "프로젝트 목록에서 '마케팅 프로젝트'가 선택된 것을 확인하고 홈 화면까지 이동해 주세요.",
+];
 
 function clickLabel(el: Element): string {
   const h = el as HTMLElement;
@@ -30,30 +60,75 @@ function clickLabel(el: Element): string {
   const text = (own || h.innerText || h.textContent || '').replace(/\s+/g, ' ').trim();
   return (text || h.tagName.toLowerCase()).slice(0, 40);
 }
+function deviceInfo() {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox\//.test(ua) ? 'Firefox' : 'other';
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'other';
+  return { browser, os, viewport: `${innerWidth}x${innerHeight}` };
+}
 
 export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }) {
   const [ut, setUt] = useState<UtState>(initial);
   const utRef = useRef(ut);
   const [open, setOpen] = useState(true);
-  const [draft, setDraft] = useState<Draft>({ difficulty: null, answer: '' });
-  const [survey, setSurvey] = useState<Record<string, string | number>>({});
+  const [draft, setDraftState] = useState<Draft>({ difficulty: null, answer: '' });
+  const [survey, setSurveyState] = useState<Record<string, string | number>>(initial.surveyDraft ?? {});
   const [hintOpen, setHintOpen] = useState(false);
   const [hintNote, setHintNote] = useState('');
   const [notice, setNotice] = useState('');
-  const [, setSyncTick] = useState(0);
+  const [errorOpen, setErrorOpen] = useState(false);
+  const [errorNote, setErrorNote] = useState('');
+  const [errorBlocking, setErrorBlocking] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [prepReady, setPrepReady] = useState(!!initial.prepDone);
+  const [verify, setVerify] = useState<{ status: 'idle' | 'checking' | 'ok' | 'fail'; found: number; total: number; error?: string }>({ status: 'idle', found: 0, total: 0 });
+  const [online, setOnline] = useState(navigator.onLine);
+  const [, setTick] = useState(0);
 
   const update = useCallback((fn: (s: UtState) => UtState) => {
-    const next = fn({ ...utRef.current, runs: { ...utRef.current.runs } });
+    const next = fn({ ...utRef.current, runs: { ...utRef.current.runs }, attempts: { ...utRef.current.attempts }, answered: { ...utRef.current.answered } });
+    next.lastActiveAt = new Date().toISOString();
     utRef.current = next; bindState(next); saveState(next); setUt(next);
   }, []);
-  useEffect(() => onSync(() => setSyncTick(n => n + 1)), []);
+  useEffect(() => onSync(() => setTick(n => n + 1)), []);
+  useEffect(() => onRec(() => setTick(n => n + 1)), []);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    addEventListener('online', on); addEventListener('offline', off);
+    return () => { removeEventListener('online', on); removeEventListener('offline', off); };
+  }, []);
 
+  const active = () => { const s = utRef.current; return !!s.consentAt && s.phase !== 'consent' && s.phase !== 'declined'; };
   const task: UtTask | null = ut.mode === 'task' && (ut.phase === 'task' || ut.phase === 'feedback') ? UT_TASKS[ut.taskIndex] ?? null : null;
-  const run: RunWithBase | undefined = task ? ut.runs[task.id] : undefined;
-
+  const run: TaskRun | undefined = task ? ut.runs[task.id] : undefined;
+  const currentTaskId = () => { const s = utRef.current; return s.mode === 'task' && (s.phase === 'task' || s.phase === 'feedback') ? UT_TASKS[s.taskIndex]?.id ?? null : null; };
   const navigate = useCallback((src: string) => { if (frame.current) frame.current.src = src; }, [frame]);
 
-  // ---- 목표 도달 기록 (한 번만) ----
+  const setDraft = (d: Draft) => {
+    setDraftState(d);
+    const t = currentTaskId();
+    if (t) update(s => ({ ...s, runs: { ...s.runs, [t]: { ...s.runs[t], draft: d } } }));
+  };
+  const setSurvey = (v: Record<string, string | number>) => { setSurveyState(v); update(s => ({ ...s, surveyDraft: v })); };
+
+  // ---- Agentic AI 단계 신호(세션에서 한 번씩) ----
+  const stage = useCallback((name: string, simulated: boolean, extra: Record<string, unknown> = {}) => {
+    const sent = (utRef.current as UtState & { stages?: string[] }).stages ?? [];
+    if (sent.includes(name)) return;
+    update(s => ({ ...s, ...({ stages: [...sent, name] } as object) }));
+    emit('ut_ai_stage', { stage: name, simulated, ...extra }, currentTaskId());
+  }, [update]);
+
+  // ---- 부분 조건·목표 도달 기록 (한 번만) ----
+  const recordPart = useCallback((t: UtTask, part: string, pre: boolean) => {
+    const r = utRef.current.runs[t.id];
+    if (!r || r.status !== 'active' || (r.partsMet ?? []).includes(part)) return;
+    update(s => ({ ...s, runs: { ...s.runs, [t.id]: { ...s.runs[t.id], partsMet: [...(s.runs[t.id].partsMet ?? []), part] } } }));
+    emit('ut_task_part', { part, goal: t.goal, pre_satisfied: pre }, t.id);
+    const map: Record<string, [string, boolean]> = { support_discovered: ['proposal_opened', false], support_viewed: ['proposal_viewed', false], schedule_set: ['schedule_set', false], session_entered: ['session_entered', false], result_checked: ['result_checked', false] };
+    if (map[part] && !pre) stage(map[part][0], map[part][1]);
+  }, [stage, update]);
   const reachGoal = useCallback((t: UtTask, detail: Record<string, unknown>, pre = false) => {
     const r = utRef.current.runs[t.id];
     if (!r || r.goalAt || !(r.status === 'active' || r.status === 'feedback')) return;
@@ -62,74 +137,83 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     emit('ut_task_goal_reached', { goal: t.goal, pre_satisfied: pre, elapsed_ms: r.startedAt ? Date.parse(at) - Date.parse(r.startedAt) : null, detail }, t.id);
   }, [update]);
 
-  // ---- 태스크 시작: 시작 상태 확인·복구 → ut_task_started ----
-  const startTask = useCallback((index: number) => {
-    const t = UT_TASKS[index];
-    if (!t) return;
-    const res = applyStartState(t.startState, getScreen());
-    const at = new Date().toISOString();
-    const base = snapshot();
-    update(s => ({ ...s, phase: 'task', taskIndex: index, runs: { ...s.runs, [t.id]: { status: 'active', startedAt: at, hints: 0, base, locs: [], marks: [], wrongKinds: [] } } }));
-    emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required }, t.id);
-    if (res.forced || res.changes.length || t.startState === 'fresh_install') emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate }, t.id);
-    if (res.navigate) navigate(res.navigate);
-    setDraft({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setOpen(true);
-    if (PRE_SATISFIABLE.includes(t.goal)) {
-      setTimeout(() => {
-        const r = utRef.current.runs[t.id];
-        if (!r) return;
-        const ev = evaluate(t.goal, buildCtx(r, null, null));
-        if (ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts }, true);
-      }, 0);
-    }
-  }, [navigate, reachGoal, update]);
-
-  // ---- 판정용 문맥: 앱 상태 + 이번 태스크 중의 위치·신호 ----
+  // ---- 판정용 문맥: 앱 상태 + 이번 시도 중의 위치·신호 ----
   const locRef = useRef<Loc | null>(null);
-  const buildCtx = (r: TaskRun, loc: Loc | null, chip: string | null): Ctx => {
-    const locs = r.locs ?? [];
-    const onb = (r.marks ?? []).find(m => m.name === 'onboarding_seen');
-    return {
-      snap: snapshot(), base: (r.base as AppSnapshot) ?? snapshot(),
-      log: { startedAt: r.startedAt ?? new Date(0).toISOString(), locs, marks: r.marks ?? [] },
-      chip, loc, seen: utRef.current.seen ?? [],
-      // T01: 온보딩 화면을 거친 뒤 앱 화면에 들어간 경우만 "홈 진입"
-      appFlow: onb ? locs.some(l => l.at >= onb.at) : false,
-    };
-  };
+  const buildCtx = (r: TaskRun, loc: Loc | null, chip: string | null): Ctx => ({
+    snap: snapshot(), base: (r.base as AppSnapshot) ?? snapshot(),
+    log: { startedAt: r.startedAt ?? new Date(0).toISOString(), locs: r.locs ?? [], marks: r.marks ?? [] },
+    chip, loc, seen: utRef.current.seen ?? [], now: Date.now(),
+  });
   const frameParts = () => {
     let win: Window | null = null, doc: Document | null = null;
     try { win = frame.current?.contentWindow ?? null; doc = frame.current?.contentDocument ?? null; } catch { /* cross-origin */ }
     return { win, doc };
   };
+  const evalNow = (t: UtTask, r: TaskRun, loc: Loc | null, doc: Document | null) => evaluate(t.goal, buildCtx(r, loc, loc ? homeChip(doc) : null));
   const recordWrong = useCallback((t: UtTask, kind: string, label: string, location: string | null) => {
     const r = utRef.current.runs[t.id];
     if (!r || r.status !== 'active' || (r.wrongKinds ?? []).includes(kind)) return;
     update(s => ({ ...s, runs: { ...s.runs, [t.id]: { ...s.runs[t.id], wrongKinds: [...(s.runs[t.id].wrongKinds ?? []), kind] } } }));
     emit('ut_wrong_target', { kind, label, location }, t.id);
   }, [update]);
-
   const addMark = useCallback((name: string, props: Record<string, unknown>) => {
-    const s0 = utRef.current, t = s0.mode === 'task' && s0.phase === 'task' ? UT_TASKS[s0.taskIndex] : null;
-    if (!t || s0.runs[t.id]?.status !== 'active') return;
+    const t = currentTaskId() ? UT_TASKS.find(x => x.id === currentTaskId()) : null;
+    if (!t || utRef.current.runs[t.id]?.status !== 'active') return;
     const at = new Date().toISOString();
     update(s => ({ ...s, runs: { ...s.runs, [t.id]: { ...s.runs[t.id], marks: [...(s.runs[t.id].marks ?? []).slice(-99), { name, at, props }] } } }));
   }, [update]);
 
+  // ---- 태스크(시도) 시작: 시작 상태 확인·복구 → ut_task_started ----
+  const startTask = useCallback((index: number, retry = false) => {
+    const t = UT_TASKS[index];
+    if (!t) return;
+    const attemptNo = (utRef.current.attempts[t.id] ?? 0) + 1;
+    const res = applyStartState(t.startState);
+    const at = new Date().toISOString();
+    const base = snapshot();
+    const fresh: TaskRun = { status: 'active', attemptNo, isRetry: retry, startedAt: at, hints: 0, base, locs: [], marks: [], wrongKinds: [], partsMet: [] };
+    update(s => ({ ...s, phase: 'task', taskIndex: index, attempts: { ...s.attempts, [t.id]: attemptNo }, runs: { ...s.runs, [t.id]: fresh } }));
+    emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required, is_retry: retry, attempt_no: attemptNo }, t.id);
+    if (res.forced || res.changes.length || retry) emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate, reason: retry ? 'retry' : 'task_start' }, t.id);
+    if (res.navigate) navigate(res.navigate);
+    locRef.current = null;
+    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(''); setOpen(true); setPrevOpen(false);
+    if (t.id === 'T04') stage('condition', true, { note: '시나리오상 조건(앱의 자동 감지가 아님)' });
+    // 시작 시 이미 충족된 부분 조건이 있으면 그 사실을 따로 남긴다(시작 상태 복구가 정확하면 없어야 한다)
+    setTimeout(() => {
+      const r = utRef.current.runs[t.id];
+      if (!r || r.attemptNo !== attemptNo) return;
+      const ev = evalNow(t, r, null, null);
+      for (const [p, met] of Object.entries(ev.parts)) if (met) recordPart(t, p, true);
+      if (ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts }, true);
+    }, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate, reachGoal, recordPart, stage, update]);
+
   // ---- 앱 안 위치 추적(0.5초) + 성공 조건·잘못된 대상 감시 ----
   useEffect(() => {
+    let lastBackup = 0;
     const id = window.setInterval(() => {
-      if (!utRef.current.consentAt) return;
+      if (!active()) return;
       const { win, doc } = frameParts();
       const loc = readLoc(win, doc);
       const prev = locRef.current;
       const s0 = utRef.current;
       const t = s0.mode === 'task' && s0.phase === 'task' ? UT_TASKS[s0.taskIndex] : null;
+      if (Date.now() - lastBackup > 2000) { lastBackup = Date.now(); if (['prep', 'task', 'feedback'].includes(s0.phase)) saveBackup(); }
+      // 준비 단계: 마케팅 프로젝트로 앱 홈까지 들어왔는지 자동으로 감지
+      if (s0.phase === 'prep' && !s0.prepDone && loc?.key === 'home') {
+        const snap = snapshot(), chip = homeChip(doc);
+        if (snap.projects.includes(MARKETING) && (chip === null || chip.startsWith('마케팅'))) {
+          update(s => ({ ...s, prepDone: true })); setPrepReady(true);
+          emit('ut_prep_completed', { forced: false });
+        }
+      }
+      if (snapshot().sessionProposed) stage('proposal_generated', true, { note: '미리 정한 응답이 제안 단계에 도달(실제 AI 추론 아님)' });
       if (loc && loc.key !== prev?.key) {
         locRef.current = loc;
         const at = new Date().toISOString();
-        const cur = s0.mode === 'task' && (s0.phase === 'task' || s0.phase === 'feedback') ? UT_TASKS[s0.taskIndex]?.id ?? null : null;
-        emit('ut_location', { key: loc.key, label: loc.label, flow: loc.flow }, cur);
+        emit('ut_location', { key: loc.key, label: loc.label, flow: loc.flow }, currentTaskId());
         update(s => {
           const seen = s.seen ?? [];
           const runs = { ...s.runs };
@@ -140,72 +224,76 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
       const r = t ? utRef.current.runs[t.id] : undefined;
       if (!t || !r || r.status !== 'active') return;
       const ctx = buildCtx(r, loc ?? locRef.current, loc ? homeChip(doc) : null);
-      if (loc) { const w = similarVisit(t.goal, loc, ctx); if (w && loc.key !== prev?.key) recordWrong(t, w.kind, w.label, loc.key); else if (w && !(r.wrongKinds ?? []).includes(w.kind)) recordWrong(t, w.kind, w.label, loc.key); }
+      if (loc) { const w = similarVisit(t.goal, loc, ctx); if (w) recordWrong(t, w.kind, w.label, loc.key); }
       for (const w of stateWrongs(t.goal, ctx)) recordWrong(t, w.kind, w.label, loc?.key ?? null);
-      if (!r.goalAt) { const ev = evaluate(t.goal, ctx); if (ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts }); }
+      const ev = evaluate(t.goal, ctx);
+      for (const [p, met] of Object.entries(ev.parts)) if (met) recordPart(t, p, false);
+      if (!r.goalAt && ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts });
     }, 500);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frame, reachGoal, recordWrong, update]);
+  }, [frame, reachGoal, recordPart, recordWrong, stage, update]);
 
   // ---- 앱 화면 신호: 화면 이동, 앱 이벤트 ----
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
+      if (!active() || e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
       const d = e.data;
       if (d?.type === 'plotto:route' && typeof d.flow === 'string') {
         if (getScreen() !== d.flow) { setScreen(d.flow); emit('ut_screen_viewed', { screen: d.flow, entry: d.entry || '' }, currentTaskId()); }
       } else if (d?.type === 'plotto:ut-mark' && typeof d.name === 'string') {
         const props = (d.props && typeof d.props === 'object') ? d.props : {};
-        if (d.name === 'app_event') emit('ut_app_event', { name: String(props.app_event || ''), props }, currentTaskId());
-        else emit('ut_app_event', { name: d.name, props }, currentTaskId());
+        if (d.name === 'app_event') {
+          emit('ut_app_event', { name: String(props.app_event || ''), props }, currentTaskId());
+          if (props.app_event === 'session_suggestion_confirmed') stage('proposal_accepted', false);
+        } else emit('ut_app_event', { name: d.name, props }, currentTaskId());
         addMark(d.name, props);
       }
     };
-    const currentTaskId = () => { const s = utRef.current; return s.mode === 'task' && (s.phase === 'task' || s.phase === 'feedback') ? UT_TASKS[s.taskIndex]?.id ?? null : null; };
     addEventListener('message', onMessage);
     return () => removeEventListener('message', onMessage);
-  }, [frame, addMark]);
+  }, [frame, addMark, stage]);
 
-  // ---- 앱 화면 클릭·온보딩 화면 이동 (iframe 문서에 붙인다) ----
+  // ---- 앱 화면 클릭·뒤로가기·온보딩 화면 이동 (iframe 문서에 붙인다) ----
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
     let pageTimer: number | undefined;
     const recent: { label: string; at: number; x: number; y: number }[] = [];
-    const taskId = () => { const s = utRef.current; return s.mode === 'task' && (s.phase === 'task' || s.phase === 'feedback') ? UT_TASKS[s.taskIndex]?.id ?? null : null; };
     const onClick = (d: Document, ev: MouseEvent) => {
       const target = (ev.target as Element | null)?.closest?.('button,a,[role="button"],[role="tab"],[tabindex],label,input,select,textarea,[onclick]') ?? (ev.target as Element | null);
-      if (!target || !utRef.current.consentAt) return;
+      if (!target || !active()) return;
       const label = clickLabel(target);
       const w = d.documentElement.clientWidth || 1, h = d.documentElement.clientHeight || 1;
       const x = Math.round((ev.clientX / w) * 1000) / 1000, y = Math.round((ev.clientY / h) * 1000) / 1000;
-      emit('ut_click', { label, tag: target.tagName.toLowerCase(), x, y, screen: getScreen() }, taskId());
+      emit('ut_click', { label, tag: target.tagName.toLowerCase(), x, y, screen: getScreen() }, currentTaskId());
       const now = Date.now();
       recent.push({ label, at: now, x, y });
       while (recent.length && now - recent[0].at > 1000) recent.shift();
       const same = recent.filter(r => r.label === label && Math.abs(r.x - x) < 0.05 && Math.abs(r.y - y) < 0.05);
-      if (same.length === 3) emit('ut_rage_click', { label, count: same.length, x, y, screen: getScreen() }, taskId());
+      if (same.length === 3) emit('ut_rage_click', { label, count: same.length, x, y, screen: getScreen() }, currentTaskId());
     };
     const attach = () => {
       clearInterval(pageTimer);
-      let doc: Document | null = null;
-      try { doc = el.contentDocument; } catch { doc = null; }
-      if (!doc) return;
-      const path = (() => { try { return el.contentWindow!.location.pathname; } catch { return ''; } })();
+      let doc: Document | null = null, win: Window | null = null;
+      try { doc = el.contentDocument; win = el.contentWindow; } catch { doc = null; }
+      if (!doc || !win) return;
+      const path = (() => { try { return win!.location.pathname; } catch { return ''; } })();
       if (path.includes('/onboarding/')) {
         let last = '';
         const poll = () => {
           const page = doc!.body?.dataset.page || 'launcher';
-          if (page !== last) { last = page; const name = `onboarding/${page}`; setScreen(name); emit('ut_screen_viewed', { screen: name }, taskId()); addMark('onboarding_seen', { page }); }
+          if (page !== last) { last = page; const name = `onboarding/${page}`; setScreen(name); if (active()) emit('ut_screen_viewed', { screen: name }, currentTaskId()); addMark('onboarding_seen', { page }); }
         };
         poll(); pageTimer = window.setInterval(poll, 700);
       }
+      // 뒤로가기/앞으로가기(앱 화면의 popstate)
+      const w2 = win as Window & { __utPop?: boolean };
+      if (!w2.__utPop) { w2.__utPop = true; win.addEventListener('popstate', () => { if (active()) emit('ut_back', { screen: getScreen() }, currentTaskId()); }); }
       const bind = (d: Document) => {
         if ((d as Document & { __utBound?: boolean }).__utBound) return;
         (d as Document & { __utBound?: boolean }).__utBound = true;
         d.addEventListener('click', ev => onClick(d, ev), true);
-        // 온보딩 소개(tour)처럼 같은 출처의 하위 iframe 안 클릭도 기록한다.
         const sub = (f: HTMLIFrameElement) => { const go = () => { try { if (f.contentDocument) bind(f.contentDocument); } catch { /* cross-origin */ } }; f.addEventListener('load', () => { go(); }); go(); };
         d.querySelectorAll('iframe').forEach(f => sub(f as HTMLIFrameElement));
       };
@@ -216,67 +304,139 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     return () => { el.removeEventListener('load', attach); clearInterval(pageTimer); };
   }, [frame, addMark]);
 
-  // ---- 접속 중 표시, 이탈 기록 ----
+  // ---- 접속 중 표시·화면 숨김/복귀·이탈 기록·재접속 복구 ----
   useEffect(() => {
     const beat = window.setInterval(() => {
       const s = utRef.current;
-      if (s.consentAt && s.phase !== 'done' && document.visibilityState === 'visible') emit('ut_heartbeat', {}, s.mode === 'task' && s.phase === 'task' ? UT_TASKS[s.taskIndex]?.id ?? null : null);
+      if (active() && s.phase !== 'done' && document.visibilityState === 'visible') { emit('ut_heartbeat', {}, currentTaskId()); saveState({ ...s, lastActiveAt: new Date().toISOString() }); }
     }, 20_000);
+    const vis = () => { if (active() && utRef.current.phase !== 'done') emit('ut_visibility', { state: document.visibilityState === 'hidden' ? 'hidden' : 'visible' }, currentTaskId()); };
     const leave = () => {
       const s = utRef.current;
-      if (s.consentAt && s.phase !== 'done' && s.phase !== 'declined') emit('ut_abandoned', { reason: 'pagehide', phase: s.phase }, s.mode === 'task' ? UT_TASKS[s.taskIndex]?.id ?? null : null);
+      if (active() && s.phase !== 'done') emit('ut_abandoned', { reason: 'pagehide', phase: s.phase }, s.mode === 'task' ? currentTaskId() : null);
       flushOnExit();
     };
+    document.addEventListener('visibilitychange', vis);
     addEventListener('pagehide', leave);
+    // 이전에 진행하던 세션을 이어서 열었다
+    const s0 = utRef.current;
+    if (active() && s0.phase !== 'done') {
+      const gap = s0.lastActiveAt ? Date.now() - Date.parse(s0.lastActiveAt) : null;
+      emit('ut_resumed', { gap_ms: gap, phase: s0.phase, task_id: currentTaskId(), restored_state: restored.length ? restored.length : 0 }, currentTaskId());
+      if (restored.length) emit('ut_state_reset', { forced: false, reason: 'restored_app_state', changes: [`앱 진행 상태 ${restored.length}건 복원`], navigated: false }, currentTaskId());
+      if (s0.consent?.recording && s0.recordingId) resumeUploads(s0.utSessionId, s0.linkKey, s0.recordingId);
+      const t = currentTaskId() ? UT_TASKS.find(x => x.id === currentTaskId()) : null;
+      if (t) { const r = s0.runs[t.id]; if (r?.draft) setDraftState(r.draft); }
+      // 앱 화면이 온보딩 화면(새로 열린 탭)이면 홈으로 보낸다(진행 중이던 태스크·화면 위치는 이벤트에 남아 있다)
+      if (['task', 'feedback'].includes(s0.phase)) window.setTimeout(() => {
+        const { win } = frameParts(); let p = ''; try { p = win?.location.pathname ?? ''; } catch { p = ''; }
+        if (snapshot().onboarded && (p.includes('/onboarding/') || !readLoc(win, frameParts().doc))) navigate(HOME_URL);
+      }, 1800);
+    }
     void flush();
-    return () => { clearInterval(beat); removeEventListener('pagehide', leave); };
+    return () => { clearInterval(beat); document.removeEventListener('visibilitychange', vis); removeEventListener('pagehide', leave); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- 참여자 행동 ----
-  const consent = (allow: boolean) => {
+  // ---- 동의 ----
+  const consentData = (allow: boolean) => {
     if (!allow) { update(s => ({ ...s, phase: 'declined' })); return; }
-    const at = new Date().toISOString();
-    update(s => ({ ...s, consentAt: at, phase: 'intro' }));
-    initPosthog(utRef.current);
-    emit('ut_consent_given', { link_mode: linkMode, has_link_key: !!utRef.current.linkKey, viewport: `${innerWidth}x${innerHeight}` });
+    update(s => ({ ...s, consentAt: new Date().toISOString(), consent: { replay: false, recording: false }, consentStep: 'replay' }));
   };
+  const finishConsent = (replay: boolean, recording: boolean) => {
+    update(s => ({ ...s, consent: { replay, recording }, consentStep: undefined, phase: 'intro', recordingId: recording ? (s.recordingId ?? uuid()) : s.recordingId }));
+    initPosthog(utRef.current);
+    emit('ut_consent_given', { consent_version: CONSENT_VERSION, replay, recording, link_mode: linkMode, has_link_key: !!utRef.current.linkKey, viewport: `${innerWidth}x${innerHeight}`, device_info: deviceInfo() });
+  };
+  const consentReplay = (allow: boolean) => {
+    if (recordingSupported()) update(s => ({ ...s, consent: { replay: allow, recording: false }, consentStep: 'recording' }));
+    else finishConsent(allow, false);
+  };
+  const consentRecording = async (allow: boolean) => {
+    const replay = !!utRef.current.consent?.replay;
+    finishConsent(replay, allow);
+    if (allow) { const s = utRef.current; await startRecording(s.utSessionId, s.linkKey, s.recordingId); }   // 클릭 직후에 호출해야 브라우저가 화면 공유 선택창을 띄운다
+  };
+  const withdraw = (what: 'replay' | 'recording') => {
+    if (what === 'recording') stopRecording('consent_withdrawn'); else stopReplay();
+    update(s => ({ ...s, consent: { replay: what === 'replay' ? false : !!s.consent?.replay, recording: what === 'recording' ? false : !!s.consent?.recording } }));
+    emit('ut_consent_changed', { changes: { [what]: false } }, currentTaskId());
+  };
+  const restartRecording = async () => {
+    const s = utRef.current;
+    emit('ut_consent_changed', { changes: { recording: true } }, currentTaskId());
+    update(x => ({ ...x, consent: { replay: !!x.consent?.replay, recording: true }, recordingId: x.recordingId ?? uuid() }));
+    await startRecording(s.utSessionId, s.linkKey, utRef.current.recordingId);
+  };
+
+  // ---- 시작·준비 단계 ----
   const begin = () => {
     const mode = linkMode ?? 'task';
     update(s => ({ ...s, mode }));
     emit('ut_started', { mode, tasks: mode === 'task' ? UT_TASKS.map(t => `${t.id}@v${t.version}`) : [] });
-    if (mode === 'task') startTask(0); else update(s => ({ ...s, phase: 'task' }));
+    if (mode === 'free') { update(s => ({ ...s, phase: 'task' })); return; }
+    // 준비 단계: 앱 기록을 처음 상태로 돌리고 온보딩부터 시작한다(지표에 포함하지 않는다)
+    applyStartState('fresh_install'); navigate(ONBOARDING_URL); setPrepReady(false);
+    update(s => ({ ...s, phase: 'prep', prepStartedAt: new Date().toISOString(), prepDone: false }));
+    emit('ut_prep_started', { steps: PREP_STEPS.length });
   };
-  /** 완료 응답·건너뛰기·종료 시점의 실제 상태. 참여자의 응답과 별개로 "그 순간 정말 성공 조건이 충족돼 있었는지"를 남긴다. */
+  const prepAssist = () => {
+    // 막힌 참여자를 위해 앱을 "온보딩 완료" 상태로 만들어 준다. 자동 준비로 기록해 지표와 구분한다.
+    const res = applyStartState('home_after_onboarding');
+    emit('ut_prep_issue', { message: '참여자가 준비 단계에서 막혀 자동 준비를 요청' });
+    emit('ut_prep_completed', { forced: true, changes: res.changes });
+    update(s => ({ ...s, prepDone: true })); setPrepReady(true);
+    navigate(HOME_URL);
+  };
+  const startFirstTask = () => startTask(0);
+
+  // ---- 완료 응답·건너뛰기·종료 시점의 실제 상태 ----
   const checkAtClaim = (t: UtTask, how: 'submitted' | 'skipped' | 'test_ended') => {
     const r = utRef.current.runs[t.id];
     if (!r) return;
     const { win, doc } = frameParts();
     const loc = readLoc(win, doc) ?? locRef.current;
-    const ev = evaluate(t.goal, buildCtx(r, loc, loc ? homeChip(doc) : null));
+    const ev = evalNow(t, r, loc, doc);
+    for (const [p, met] of Object.entries(ev.parts)) if (met) recordPart(t, p, false);
     if (ev.met && !r.goalAt) reachGoal(t, { ...ev.detail, facts: ev.facts });
     emit('ut_task_check', {
-      how, goal_met: ev.met, facts: ev.facts, state: ev.detail,
+      how, goal_met: ev.met, parts: Object.entries(ev.parts).map(([id, met]) => ({ id, met })), facts: ev.facts, state: ev.detail,
       location: loc?.key ?? null, location_label: loc?.label ?? null,
       wrong_kinds: r.wrongKinds ?? [], last_locations: (r.locs ?? []).slice(-6).map(l => l.k),
     }, t.id);
   };
+  const critical = (e: { event_id: string } | null) => { if (e) update(s => ({ ...s, critical: [...(s.critical ?? []), e.event_id] })); };
   const finishTask = (kind: 'submitted' | 'skipped') => {
     if (!task || !run) return;
     checkAtClaim(task, kind);
     const at = new Date().toISOString();
     const duration = run.startedAt ? Date.parse(at) - Date.parse(run.startedAt) : null;
     const goalNow = !!utRef.current.runs[task.id]?.goalAt;
-    emit(kind === 'submitted' ? 'ut_task_submitted' : 'ut_task_skipped', { duration_ms: duration, goal_reached: goalNow, hints: run.hints ?? 0 }, task.id);
-    update(s => ({ ...s, phase: 'feedback', runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: 'feedback', endedAt: at, ...(kind === 'skipped' ? { skipped: true } : {}) } } }));
+    critical(emit(kind === 'submitted' ? 'ut_task_submitted' : 'ut_task_skipped', { duration_ms: duration, goal_reached: goalNow, hints: run.hints ?? 0 }, task.id));
+    const d: Draft = { difficulty: null, answer: '', openedAt: at };
+    setDraftState(d);
+    update(s => ({ ...s, phase: 'feedback', runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: 'feedback', endedAt: at, draft: d, ...(kind === 'skipped' ? { skipped: true } : {}) } } }));
+  };
+  const retry = () => {
+    if (!task || !run) return;
+    if ((utRef.current.attempts[task.id] ?? 1) >= MAX_ATTEMPTS) { setNotice(`다시 시도는 ${MAX_ATTEMPTS}번까지 할 수 있어요.`); return; }
+    // 이전 시도는 지우지 않고 "다시 시도로 닫음"으로 남긴다. 아직 응답하지 않았다면 건너뛰기(중단)로 기록해 판정이 끝나게 한다.
+    if (run.status === 'active') { checkAtClaim(task, 'skipped'); emit('ut_task_skipped', { duration_ms: run.startedAt ? Date.now() - Date.parse(run.startedAt) : null, goal_reached: !!run.goalAt, reason: 'retry', hints: run.hints ?? 0 }, task.id); }
+    emit('ut_attempt_closed', { reason: 'retry', void: false }, task.id);
+    startTask(ut.taskIndex, true);
   };
   const submitFeedback = () => {
     if (!task || !run) return;
     const skipped = !!run.skipped;
     if (draft.difficulty === null) { setNotice('난이도를 골라 주세요.'); return; }
-    if (!skipped && task.followUp.required && !draft.answer.trim()) { setNotice('질문에 답을 적어 주세요.'); return; }
+    if (!skipped && task.followUp?.required && !draft.answer.trim()) { setNotice('질문에 답을 적거나 "모르겠어요"를 골라 주세요.'); return; }
     setNotice('');
-    emit('ut_task_feedback', { difficulty: draft.difficulty, question_id: task.followUp.id, answer: maskPersonalInfo(draft.answer.trim()), outcome: skipped ? 'skipped' : 'submitted' }, task.id);
-    update(s => ({ ...s, runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: skipped ? 'skipped' : 'submitted' } } }));
+    const answer = maskPersonalInfo(draft.answer.trim());
+    critical(emit('ut_task_feedback', {
+      difficulty: draft.difficulty, question_id: task.followUp?.id ?? null, answer, answer_kind: draft.kind ?? 'typed', outcome: skipped ? 'skipped' : 'submitted',
+      writing_ms: draft.openedAt ? Date.now() - Date.parse(draft.openedAt) : null,
+    }, task.id));
+    update(s => ({ ...s, answered: { ...s.answered, [task.id]: { difficulty: draft.difficulty, answer, outcome: skipped ? 'skipped' : 'submitted' } }, runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: skipped ? 'skipped' : 'submitted' } } }));
     const next = ut.taskIndex + 1;
     if (next < UT_TASKS.length) startTask(next); else update(s => ({ ...s, phase: 'survey' }));
   };
@@ -290,35 +450,79 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     if (task && hintNote.trim()) emit('ut_hint_requested', { note: maskPersonalInfo(hintNote.trim()), follow_up: true }, task.id);
     setHintNote(''); setHintOpen(false);
   };
+  const sendError = () => {
+    emit('ut_system_error', { source: 'participant', message: maskPersonalInfo(errorNote.trim() || '(내용 없음)').slice(0, 300), blocking: errorBlocking }, currentTaskId());
+    setErrorOpen(false); setErrorNote(''); setErrorBlocking(false);
+    setNotice('문제를 기록했어요. 진행할 수 있으면 계속해 주세요.');
+  };
   const endEarly = () => {
-    if (task && run?.status === 'active') checkAtClaim(task, 'test_ended');
-    if (task && run?.status === 'active') emit('ut_task_skipped', { duration_ms: run.startedAt ? Date.now() - Date.parse(run.startedAt) : null, goal_reached: !!run.goalAt, reason: 'test_ended' }, task.id);
+    if (task && run?.status === 'active') {
+      checkAtClaim(task, 'test_ended');
+      emit('ut_task_skipped', { duration_ms: run.startedAt ? Date.now() - Date.parse(run.startedAt) : null, goal_reached: !!run.goalAt, reason: 'test_ended' }, task.id);
+    }
     update(s => ({ ...s, phase: 'survey' }));
   };
+  const showPrevious = () => {
+    setPrevOpen(!prevOpen);
+    if (!prevOpen) emit('ut_previous_viewed', { task_ids: UT_TASKS.slice(0, ut.taskIndex).map(t => t.id) }, currentTaskId());
+  };
+  const togglePanel = () => {
+    const next = !open; setOpen(next);
+    if (next && ut.phase === 'task' && task) emit('ut_prompt_viewed', { reopened: true }, task.id);
+  };
+
+  // ---- 설문 제출 → 서버 저장 확인 ----
   const submitSurvey = () => {
     const missing = SURVEY.filter(q => q.required && (survey[q.id] === undefined || survey[q.id] === ''));
     if (missing.length) { setNotice('필수 질문에 답해 주세요.'); return; }
     setNotice('');
     const answers = Object.fromEntries(SURVEY.map(q => [q.id, typeof survey[q.id] === 'string' ? maskPersonalInfo(String(survey[q.id])) : survey[q.id] ?? null]));
-    emit('ut_survey_submitted', { survey_version: SURVEY_VERSION, answers });
+    critical(emit('ut_survey_submitted', { survey_version: SURVEY_VERSION, answers }));
     const at = new Date().toISOString();
     const runs = utRef.current.runs;
-    emit('ut_completed', { tasks_submitted: Object.values(runs).filter(r => r.status === 'submitted').length, tasks_skipped: Object.values(runs).filter(r => r.status === 'skipped').length, goals_reached: Object.values(runs).filter(r => r.goalAt).length });
-    update(s => ({ ...s, phase: 'done', completedAt: at }));
-    void flush();
+    critical(emit('ut_completed', { tasks_submitted: Object.values(runs).filter(r => r.status === 'submitted').length, tasks_skipped: Object.values(runs).filter(r => r.status === 'skipped').length, goals_reached: Object.values(runs).filter(r => r.goalAt).length }));
+    stopRecording('survey_submitted');
+    update(s => ({ ...s, phase: 'verify', completedAt: at }));
   };
+  const runVerify = useCallback(async () => {
+    const ids = utRef.current.critical ?? [];
+    setVerify(v => ({ ...v, status: 'checking' }));
+    await flush();
+    let res = await verifySaved(ids);
+    for (let i = 0; i < 2 && !res.ok; i++) { await new Promise(r => setTimeout(r, 1500)); await flush(); res = await verifySaved(ids); }
+    setVerify({ status: res.ok ? 'ok' : 'fail', found: res.found, total: res.total, error: res.error });
+    if (res.ok) update(s => ({ ...s, phase: 'done' }));
+  }, [update]);
+  useEffect(() => { if (ut.phase === 'verify' && verify.status === 'idle') void runVerify(); }, [ut.phase, verify.status, runVerify]);
 
   const sync = syncStatus();
+  const recording = recInfo();
 
   // ---- 화면 ----
   if (ut.phase === 'consent') {
+    const step = ut.consentStep ?? 'data';
     return <div className="ut-consent" role="dialog" aria-modal="true" aria-labelledby="ut-consent-title"><div>
-      <h2 id="ut-consent-title">사용성 테스트 안내</h2>
-      <p>서비스 개선을 위해 익명 참여자 ID, 화면 이동, 버튼 클릭, 태스크 수행 시간과 결과, 난이도 평가와 서술형 응답, 화면 녹화(입력 내용은 가림)를 수집합니다. 이름·연락처 같은 개인정보는 수집하지 않으며, 응답에도 적지 말아 주세요.</p>
-      <p>참여 동의는 선택이에요. 동의하기 전에는 아무것도 기록하지 않아요.</p>
-      {!ut.linkKey && <p className="ut-note" role="status">UT 전용 링크로 접속하지 않아 결과가 저장되지 않을 수 있어요. 진행자에게 받은 링크로 다시 접속해 주세요.</p>}
-      <button className="ut-primary" onClick={() => consent(true)}>동의하고 시작하기</button>
-      <button className="ut-secondary" onClick={() => consent(false)}>동의하지 않기</button>
+      {step === 'data' && <>
+        <h2 id="ut-consent-title">사용성 테스트 안내 (1/{recordingSupported() ? 3 : 2})</h2>
+        <p>서비스 개선을 위해 익명 참여자 ID, 화면 이동, 버튼 클릭, 태스크 수행 시간과 결과, 난이도 평가와 서술형 응답, 설문 응답을 수집합니다. 이름·연락처 같은 개인정보는 수집하지 않으며, 응답에도 적지 말아 주세요.</p>
+        <p>참여는 선택이에요. 동의하기 전에는 아무것도 기록하지 않아요.</p>
+        {!ut.linkKey && <p className="ut-note" role="status">UT 전용 링크로 접속하지 않아 결과가 저장되지 않을 수 있어요. 진행자에게 받은 링크로 다시 접속해 주세요.</p>}
+        <button className="ut-primary" onClick={() => consentData(true)}>동의하고 계속하기</button>
+        <button className="ut-secondary" onClick={() => consentData(false)}>동의하지 않기</button>
+      </>}
+      {step === 'replay' && <>
+        <h2 id="ut-consent-title">화면 재생 기록 (2/{recordingSupported() ? 3 : 2})</h2>
+        <p>PostHog 의 Session Replay 로 앱 화면의 움직임을 기록할 수 있어요. 입력한 글자는 가려지고, 연구팀만 볼 수 있어요. <b>선택 항목</b>이며 동의하지 않아도 테스트에 참여할 수 있어요.</p>
+        <button className="ut-primary" onClick={() => consentReplay(true)}>화면 재생 기록에 동의</button>
+        <button className="ut-secondary" onClick={() => consentReplay(false)}>동의하지 않고 계속하기</button>
+      </>}
+      {step === 'recording' && <>
+        <h2 id="ut-consent-title">화면 녹화 (3/3)</h2>
+        <p>이 브라우저 탭·창의 화면을 녹화해서 연구팀에 전송합니다. <b>마이크·카메라·시스템 소리는 수집하지 않아요.</b> 동의하면 브라우저가 공유할 화면을 직접 고르는 창을 띄우고, 거기서 허용해야 녹화가 시작돼요. 브라우저의 "공유 중" 표시를 누르면 언제든 멈출 수 있어요.</p>
+        <p>녹화본은 연구팀만 볼 수 있어요. 연구팀은 {RECORDING_RETENTION_DAYS_DEFAULT}일 안에 직접 삭제하는 것을 운영 기준으로 하며, 자동으로 삭제되지는 않아요. 앱에 개인정보를 입력하지 말아 주세요. <b>선택 항목</b>입니다.</p>
+        <button className="ut-primary" onClick={() => void consentRecording(true)}>동의하고 화면 공유 선택하기</button>
+        <button className="ut-secondary" onClick={() => void consentRecording(false)}>녹화하지 않고 계속하기</button>
+      </>}
     </div></div>;
   }
   if (ut.phase === 'declined') return null;
@@ -328,20 +532,32 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
       <h2 id="ut-intro-title">{mode === 'task' ? '테스트를 시작할게요' : '자유롭게 사용해 보세요'}</h2>
       {mode === 'task' ? <>
         <p>{SCENARIO_INTRO}</p>
-        <p>모두 {UT_TASKS.length}개의 태스크가 차례로 나와요. 화면 아래 패널에서 태스크를 확인하고, 직접 해 본 뒤 <b>완료했어요</b>를 눌러 주세요. 어려우면 건너뛰거나 도움을 요청할 수 있어요. 정답은 없으니 평소처럼 사용해 주세요.</p>
+        <p>먼저 앱을 준비하는 단계(테스트용 로그인과 프로젝트 선택)가 있고, 이어서 {UT_TASKS.length}개의 태스크가 차례로 나와요. 화면 아래 패널에서 태스크를 확인하고, 직접 해 본 뒤 <b>완료했어요</b>를 눌러 주세요. 어려우면 건너뛰거나 도움을 요청할 수 있어요. 정답은 없으니 평소처럼 사용해 주세요.</p>
       </> : <p>정해진 순서 없이 Plotto를 둘러봐 주세요. 다 둘러봤다면 패널의 <b>테스트 마치기</b>를 눌러 설문에 답해 주세요.</p>}
       <button className="ut-primary" onClick={begin}>시작하기</button>
     </div></div>;
   }
   if (ut.phase === 'done') {
-    return <aside className="ut-quest" aria-label="테스트 안내"><section className="ut-card ut-card-static"><h2>참여해 주셔서 감사해요!</h2><p>응답이 저장됐어요. 이 창은 닫으셔도 돼요.</p>{sync.pending > 0 && <p className="ut-note" role="status">기록 {sync.pending}건을 보내는 중이에요. 잠시 뒤 닫아 주세요.</p>}</section></aside>;
+    return <aside className="ut-quest" aria-label="테스트 안내"><section className="ut-card ut-card-static"><h2>참여해 주셔서 감사해요!</h2><p>응답이 서버에 저장된 것을 확인했어요. 이 창은 닫으셔도 돼요.</p>{recording.pending > 0 && <p className="ut-note" role="status">녹화 파일 {recording.pending}개를 올리는 중이에요. 올릴 때까지 이 창을 열어 두세요.</p>}</section></aside>;
   }
 
   const count = ut.mode === 'task' ? `${Math.min(ut.taskIndex + 1, UT_TASKS.length)}/${UT_TASKS.length}` : '';
+  const attemptNo = task ? ut.attempts[task.id] ?? 1 : 1;
+  const heading = ut.phase === 'survey' ? '설문' : ut.phase === 'verify' ? '저장 확인' : ut.phase === 'prep' ? '준비 단계' : ut.mode === 'task' ? `태스크 ${count}` : '자유 사용';
   return <aside className="ut-quest" aria-label="테스트 태스크">
-    <button className="ut-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>{ut.phase === 'survey' ? '설문' : ut.mode === 'task' ? `태스크 ${count}` : '자유 사용'} {open ? '×' : '⌃'}</button>
+    <button className="ut-toggle" onClick={togglePanel} aria-expanded={open}>{heading} {open ? '×' : '⌃'}</button>
     {open && <section className="ut-card">
-      <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
+      <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.phase === 'verify' ? '응답 저장 확인' : ut.phase === 'prep' ? '앱 준비 (결과에 포함되지 않아요)' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
+
+      {(!online || (sync.pending > 3 && lastSyncError())) && <p className="ut-note ut-alert" role="status">{!online ? '인터넷 연결이 끊겼어요. 테스트는 계속할 수 있고, 연결되면 기록이 자동으로 저장돼요.' : `기록 ${sync.pending}건을 아직 보내지 못했어요. 자동으로 다시 시도하고 있어요.`}</p>}
+
+      {ut.phase === 'prep' && <>
+        <h2>먼저 앱을 열어 둘게요</h2>
+        <ol className="ut-steps">{PREP_STEPS.map(s => <li key={s}>{s}</li>)}</ol>
+        {prepReady ? <p role="status"><b>준비가 끝났어요.</b> 아래 버튼으로 첫 태스크를 시작해 주세요.</p> : <p className="ut-note">앱 홈 화면까지 오면 자동으로 알려 드려요.</p>}
+        <button className="ut-primary" disabled={!prepReady} onClick={startFirstTask}>첫 번째 태스크 시작</button>
+        {!prepReady && <div className="ut-actions"><button onClick={prepAssist}>막혔어요 · 자동으로 준비해 주세요</button></div>}
+      </>}
 
       {ut.phase === 'task' && ut.mode === 'free' && <>
         <h2>자유롭게 둘러봐 주세요</h2><p>궁금한 기능을 눌러 보고, 다 둘러봤다면 마쳐 주세요.</p>
@@ -349,27 +565,40 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
       </>}
 
       {ut.phase === 'task' && task && <>
-        <p className="ut-count">TASK {String(task.order).padStart(2, '0')} · {task.title}</p>
+        <p className="ut-count">TASK {String(task.order).padStart(2, '0')} · {task.title}{attemptNo > 1 ? ` · 다시 시도 ${attemptNo}` : ''}</p>
         <h2 className="ut-prompt">{task.prompt}</h2>
         {hintOpen ? <>
           <p role="status">도움 요청을 기록했어요. 어디에서 막혔는지 적어 주시면 분석에 도움이 돼요. 계속 시도하거나 건너뛸 수 있어요.</p>
           <label htmlFor="ut-hint">어디에서 막혔나요? (선택)</label>
           <textarea id="ut-hint" data-ut-mask value={hintNote} onChange={e => setHintNote(e.target.value)} placeholder="예: 어떤 메뉴를 눌러야 할지 모르겠어요" />
           <button className="ut-secondary" onClick={sendHintNote}>{hintNote.trim() ? '보내고 계속하기' : '계속하기'}</button>
+        </> : errorOpen ? <>
+          <label htmlFor="ut-err">어떤 문제가 있었나요?</label>
+          <textarea id="ut-err" data-ut-mask value={errorNote} onChange={e => setErrorNote(e.target.value)} placeholder="예: 버튼을 눌러도 반응이 없어요 / 화면이 멈췄어요" />
+          <label className="ut-inline"><input type="checkbox" checked={errorBlocking} onChange={e => setErrorBlocking(e.target.checked)} /> 이 문제 때문에 더 진행할 수 없어요</label>
+          <button className="ut-secondary" onClick={sendError}>문제 보내기</button>
+          <div className="ut-actions"><button onClick={() => setErrorOpen(false)}>취소</button></div>
         </> : <>
           <button className="ut-primary" onClick={() => finishTask('submitted')}>완료했어요</button>
           <div className="ut-actions"><button onClick={() => finishTask('skipped')}>건너뛰기</button><button onClick={requestHint}>도움 요청</button><button onClick={endEarly}>테스트 종료</button></div>
+          <div className="ut-actions"><button onClick={() => setErrorOpen(true)}>문제가 생겼어요</button>{ut.taskIndex > 0 && <button onClick={showPrevious}>이전 태스크 보기</button>}<button onClick={retry}>처음부터 다시</button></div>
+          {prevOpen && <div className="ut-prev" role="region" aria-label="이전 태스크(읽기 전용)">{UT_TASKS.slice(0, ut.taskIndex).map(t => <div key={t.id}><b>TASK {String(t.order).padStart(2, '0')} · {t.title}</b><p>{t.prompt}</p>{ut.answered[t.id]?.answer && <p>내 답변: {ut.answered[t.id].answer}</p>}</div>)}<p className="ut-note">이전 태스크는 읽기만 할 수 있어요. 앱 상태는 현재 태스크 기준으로 유지돼요.</p></div>}
         </>}
+        {notice && <p role="status" className="ut-note">{notice}</p>}
       </>}
 
       {ut.phase === 'feedback' && task && <>
         <p className="ut-count">TASK {String(task.order).padStart(2, '0')} · {task.title}</p>
         <label>{DIFFICULTY_QUESTION}</label>
         <div className="ut-scale" role="radiogroup" aria-label={DIFFICULTY_QUESTION}>{DIFFICULTY_LABELS.map((l, i) => <button key={l} role="radio" aria-checked={draft.difficulty === i + 1} className={draft.difficulty === i + 1 ? 'on' : ''} onClick={() => setDraft({ ...draft, difficulty: i + 1 })}><b>{i + 1}</b><small>{l}</small></button>)}</div>
-        <label htmlFor="ut-answer">{task.followUp.question}{task.followUp.required && !run?.skipped ? '' : ' (선택)'}</label>
-        <textarea id="ut-answer" data-ut-mask value={draft.answer} onChange={e => setDraft({ ...draft, answer: e.target.value })} placeholder="자유롭게 적어 주세요. 개인정보는 적지 말아 주세요." />
+        {task.followUp && <>
+          <label htmlFor="ut-answer">{task.followUp.question}{task.followUp.required && !run?.skipped ? '' : ' (선택)'}</label>
+          <textarea id="ut-answer" data-ut-mask value={draft.kind === 'dont_know' ? '' : draft.answer} disabled={draft.kind === 'dont_know'} onChange={e => setDraft({ ...draft, answer: e.target.value, kind: 'typed' })} placeholder="자유롭게 적어 주세요. 개인정보는 적지 말아 주세요." />
+          <label className="ut-inline"><input type="checkbox" checked={draft.kind === 'dont_know'} onChange={e => setDraft(e.target.checked ? { ...draft, answer: DONT_KNOW_ANSWER, kind: 'dont_know' } : { ...draft, answer: '', kind: 'typed' })} /> {DONT_KNOW_ANSWER}</label>
+        </>}
         {notice && <p role="alert" className="ut-alert">{notice}</p>}
         <button className="ut-primary" onClick={submitFeedback}>{ut.taskIndex + 1 < UT_TASKS.length ? '다음 태스크' : '설문으로'}</button>
+        <div className="ut-actions"><button onClick={retry}>처음부터 다시 시도</button></div>
       </>}
 
       {ut.phase === 'survey' && <>
@@ -377,13 +606,34 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
         {SURVEY.map(q => <div key={q.id}>
           <label htmlFor={`ut-${q.id}`}>{q.question}{q.required ? '' : ' (선택)'}</label>
           {q.kind === 'scale'
-            ? <div className="ut-scale" role="radiogroup" aria-label={q.question}>{[1, 2, 3, 4, 5].map(n => <button key={n} role="radio" aria-checked={survey[q.id] === n} className={survey[q.id] === n ? 'on' : ''} onClick={() => setSurvey({ ...survey, [q.id]: n })}><b>{n}</b><small>{n === 1 ? '전혀 아님' : n === 5 ? '매우 그렇다' : ''}</small></button>)}</div>
+            ? <><div className="ut-scale" role="radiogroup" aria-label={q.question}>{[1, 2, 3, 4, 5].map(n => <button key={n} role="radio" aria-checked={survey[q.id] === n} className={survey[q.id] === n ? 'on' : ''} onClick={() => setSurvey({ ...survey, [q.id]: n })}><b>{n}</b><small>{n === 1 ? '전혀 아님' : n === 5 ? '매우 그렇다' : ''}</small></button>)}</div>
+              {q.na && <button role="radio" aria-checked={survey[q.id] === NA_VALUE} className={`ut-na${survey[q.id] === NA_VALUE ? ' on' : ''}`} onClick={() => setSurvey({ ...survey, [q.id]: NA_VALUE })}>{NA_LABEL}</button>}</>
             : <textarea id={`ut-${q.id}`} data-ut-mask value={String(survey[q.id] ?? '')} onChange={e => setSurvey({ ...survey, [q.id]: e.target.value })} />}
         </div>)}
         <p className="ut-note">응답은 테스트 운영자에게 전달돼요. 개인정보는 입력하지 말아 주세요.</p>
         {notice && <p role="alert" className="ut-alert">{notice}</p>}
         <button className="ut-primary" onClick={submitSurvey}>테스트 마치기</button>
       </>}
+
+      {ut.phase === 'verify' && <>
+        {verify.status === 'checking' || verify.status === 'idle' ? <p role="status">응답이 서버에 저장됐는지 확인하는 중이에요…</p> : null}
+        {verify.status === 'fail' && <>
+          <p role="alert" className="ut-alert"><b>아직 서버에 저장된 것을 확인하지 못했어요</b> ({verify.found}/{verify.total}). 인터넷 연결을 확인하고 다시 확인해 주세요. 이 창을 닫지 말고, 계속 안 되면 진행자에게 알려 주세요. 응답은 이 기기에 남아 있어요.</p>
+          <button className="ut-primary" onClick={() => setVerify({ status: 'idle', found: 0, total: 0 })}>다시 확인하기</button>
+        </>}
+      </>}
+
+      {(ut.phase === 'task' || ut.phase === 'feedback' || ut.phase === 'prep') && ut.consent && <div className="ut-settings">
+        <button className="ut-link" onClick={() => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>동의·녹화 설정</button>
+        {settingsOpen && <div>
+          <p className="ut-note">Session Replay: {ut.consent.replay ? '동의함' : '동의하지 않음'}{ut.consent.replay && <> · <button className="ut-link" onClick={() => withdraw('replay')}>철회하기</button></>}</p>
+          {recordingSupported() && <p className="ut-note">화면 녹화: {recording.state === 'recording' ? '녹화 중' : ut.consent.recording ? (recording.state === 'denied' ? '화면 공유를 허용하지 않아 녹화하지 않음' : recording.state === 'stopped_by_user' ? '공유를 멈춰 녹화 중단됨' : '중단됨') : '동의하지 않음'}
+            {recording.state === 'recording' && <> · <button className="ut-link" onClick={() => withdraw('recording')}>녹화 중단·철회</button></>}
+            {ut.consent.recording && recording.state !== 'recording' && recording.state !== 'requesting' && <> · <button className="ut-link" onClick={() => void restartRecording()}>다시 시작</button></>}
+            {recording.pending > 0 && <> · 올리는 중 {recording.pending}개</>}</p>}
+          <p className="ut-note">철회하면 그 시점부터 수집이 멈춰요. 이미 저장된 기록의 삭제는 진행자에게 요청해 주세요.</p>
+        </div>}
+      </div>}
       {!POSTHOG_KEY && import.meta.env.DEV && <p className="ut-note">개발 모드: PostHog 키 없음(저장소로만 기록)</p>}
     </section>}
   </aside>;

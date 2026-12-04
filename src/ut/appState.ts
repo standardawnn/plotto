@@ -142,3 +142,27 @@ export const writeSessionFinished = () => {
   const j = json<Record<string, unknown>>(ss(JOURNEY_KEY), {});
   patchJourney({ sessionTopic: j.sessionTopic ?? 'AI 서비스 사례와 원문 출처 검토', sessionTime: j.sessionTime ?? '오후 7:00', sessionFinished: true });
 };
+
+/** 기획안 검토·수정 제안 적용은 모두 끝났지만 "수정 끝내기"는 누르지 않은 상태(T02 시작 상태). */
+export function writeReviewDoneNotCompleted() {
+  const done = (v: Review | null): Review => {
+    const n = Math.max(v?.reviewed.length ?? 0, 3);
+    return { reviewed: Array(n).fill(true), applied: Array(n).fill(true) };
+  };
+  try {
+    const keys = [REVIEW_KEY];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('plotto-demo:v1:') && k.includes(':review:') && !keys.includes(k)) keys.push(k); }
+    keys.forEach(k => localStorage.setItem(k, JSON.stringify(done(null))));
+  } catch { /* ignore */ }
+}
+/** 시작 상태를 만들기 위해 앱의 검토·공유·세션 기록을 모두 지운다(온보딩 정보는 유지). */
+export function clearWorkState() {
+  try {
+    const rm: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('plotto-demo:v1:') && (k.includes(':review:') || k.endsWith(':activity') || k.includes(':doc:'))) rm.push(k); }
+    rm.forEach(k => localStorage.removeItem(k));
+    localStorage.removeItem('plotto-document-revision-v2');
+    for (const k of ['plotto-journey', 'plotto-work-status-v1', 'plotto-session-participants-v1']) sessionStorage.removeItem(k);
+  } catch { /* ignore */ }
+}
+export function writeSessionProposedChat() { patchWork({ sessionProposed: true }); }

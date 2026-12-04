@@ -16,6 +16,8 @@ export type Store = {
   list(opts: { from: string; afterReceived?: string; limit?: number }): Promise<StoredEvent[]>;
   /** 한 테스트 세션의 모든 이벤트(판정 계산용) */
   session(sessionId: string): Promise<StoredEvent[]>;
+  /** 주어진 event_id 중 저장소에 있는 것(저장 확인용. 내용은 돌려주지 않는다) */
+  existing(ids: string[]): Promise<string[]>;
 };
 
 const COLUMNS = 'event_id,ut_session_id,participant_id,event,task_id,task_version,task_set_version,test_mode,build_version,screen,device,seq,occurred_at,received_at,posthog_session_id,posthog_distinct_id,props';
@@ -58,6 +60,14 @@ function supabaseStore(url: string, key: string, table: string): Store {
       }
       return out;
     },
+    async existing(ids) {
+      if (!ids.length) return [];
+      const q = new URLSearchParams({ select: 'event_id' });
+      q.append('event_id', `in.(${ids.slice(0, 100).join(',')})`);
+      const r = await fetch(`${base}?${q}`, { headers });
+      if (!r.ok) throw new Error(`store existing ${r.status}`);
+      return ((await r.json()) as { event_id: string }[]).map(x => x.event_id);
+    },
     async list({ from, afterReceived, limit = 20000 }) {
       const out: StoredEvent[] = [];
       const page = 1000;
@@ -96,6 +106,7 @@ function fileStore(path: string): Store {
       return run;
     },
     async session(sessionId) { return (await read()).filter(e => e.ut_session_id === sessionId); },
+    async existing(ids) { const have = new Set((await read()).map(e => e.event_id)); return ids.filter(i => have.has(i)); },
     async list({ from, afterReceived }) {
       return (await read()).filter(e => e.occurred_at >= from && (!afterReceived || (e.received_at ?? '') >= afterReceived))
         .sort((a, b) => (a.received_at ?? '').localeCompare(b.received_at ?? '') || a.event_id.localeCompare(b.event_id));

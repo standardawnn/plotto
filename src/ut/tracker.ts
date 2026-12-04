@@ -9,7 +9,7 @@
 import posthog from 'posthog-js';
 import { STORE_ONLY_EVENTS, type UtEvent, type UtEventName } from '../../shared/ut/events.js';
 import { TASK_SET_VERSION, taskById } from '../../shared/ut/tasks.js';
-import { BUILD_VERSION, POSTHOG_HOST, POSTHOG_KEY, UT_API } from './env';
+import { BUILD_VERSION, POSTHOG_HOST, POSTHOG_KEY, UT_API, UT_VERIFY } from './env';
 import { participantId, saveState, uuid, type UtState } from './store';
 
 const OUTBOX_KEY = 'ut.plotto.outbox.v1';
@@ -51,7 +51,7 @@ export function initPosthog(s: UtState) {
     capture_pageview: false,          // 앱 화면 이동은 ut_screen_viewed 로 기록
     capture_pageleave: false,
     autocapture: false,               // 앱 클릭은 ut_click 으로 한 번만 기록(중복 방지)
-    disable_session_recording: false,
+    disable_session_recording: !s.consent?.replay,   // Session Replay 는 별도 동의(replay)를 한 경우에만
     session_recording: { maskAllInputs: true, maskTextSelector: '[data-ut-mask]' },
     persistence: 'localStorage',
     capture_exceptions: { capture_unhandled_errors: true, capture_unhandled_rejections: true, capture_console_errors: false },
@@ -71,6 +71,8 @@ export function emit(event: UtEventName, props: Record<string, unknown> = {}, ta
   s.seq += 1;
   saveState(s);
   const task = taskById(taskId);
+  // 같은 태스크의 재시도를 구분하는 attempt_no 를 모든 태스크 이벤트에 자동으로 붙인다(재시도 전 기록과 섞이지 않게).
+  if (task && props.attempt_no === undefined) props = { ...props, attempt_no: s.attempts?.[task.id] ?? 1 };
   const e: UtEvent = {
     event,
     event_id: uuid(),
@@ -151,3 +153,25 @@ export function flushOnExit() {
 
 window.addEventListener('online', () => { backoff = 0; void flush(); });
 window.setInterval(() => { if (readOutbox().length) void flush(); }, 15_000);
+
+/** 서버가 이 이벤트들을 실제로 저장했는지 확인한다(참여자 화면의 "저장됨" 표시는 이 결과로만 한다). */
+export async function verifySaved(ids: string[]): Promise<{ ok: boolean; found: number; total: number; error?: string }> {
+  if (!state) return { ok: false, found: 0, total: ids.length, error: 'no_state' };
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return { ok: true, found: 0, total: 0 };
+  let found = 0;
+  try {
+    for (let i = 0; i < uniq.length; i += 50) {
+      const part = uniq.slice(i, i + 50);
+      const res = await fetch(UT_VERIFY, { method: 'POST', headers: { 'content-type': 'application/json', 'x-ut-key': state.linkKey || '' }, body: JSON.stringify({ event_ids: part }) });
+      if (!res.ok) return { ok: false, found, total: uniq.length, error: `HTTP ${res.status}` };
+      found += ((await res.json()) as { found: number }).found;
+    }
+    return { ok: found >= uniq.length, found, total: uniq.length };
+  } catch (err) { return { ok: false, found, total: uniq.length, error: err instanceof Error ? err.message : 'network' }; }
+}
+export const pendingCount = () => readOutbox().length;
+export const lastSyncError = () => lastError;
+
+/** Session Replay 동의를 철회하면 그 시점부터 PostHog 화면 기록을 멈춘다. */
+export function stopReplay() { try { posthog.stopSessionRecording?.(); } catch { /* ignore */ } }

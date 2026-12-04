@@ -16,6 +16,12 @@ process.env.UT_ADMIN_SECRET ??= 'local-secret-change-me';
 
 const routes: Record<string, () => Promise<{ default: (req: any, res: any) => unknown }>> = {
   '/api/ut/events': () => import('../api/ut/events.ts'),
+  '/api/ut/verify': () => import('../api/ut/verify.ts'),
+  '/api/ut/recording': () => import('../api/ut/recording.ts'),
+  '/api/admin/review': () => import('../api/admin/review.ts'),
+  '/api/admin/session-type': () => import('../api/admin/session-type.ts'),
+  '/api/admin/export': () => import('../api/admin/export.ts'),
+  '/api/admin/recordings': () => import('../api/admin/recordings.ts'),
   '/api/admin/auth': () => import('../api/admin/auth.ts'),
   '/api/admin/events': () => import('../api/admin/events.ts'),
   '/api/admin/tasks': () => import('../api/admin/tasks.ts'),

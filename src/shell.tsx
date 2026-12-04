@@ -5,11 +5,10 @@ import { flows } from './journey';
 import { markCrossNavigation } from './navHistory';
 import { ErrorBoundary } from './ErrorBoundary';
 import { identifyUser, resetUser } from './posthog';
-import { UT_ENABLED } from './ut/env';
 import { lazy, Suspense } from 'react';
 
 // UT 배포(VITE_UT_MODE=1)에서만 UT 패널과 수집 코드를 불러온다. 일반 배포에는 들어가지 않는다.
-const UtHost = UT_ENABLED ? lazy(() => import('./ut/UtHost').then(m => ({ default: m.UtHost }))) : null;
+const UtHost = import.meta.env.VITE_UT_MODE === '1' ? lazy(() => import('./ut/UtHost').then(m => ({ default: m.UtHost }))) : null;
 
 // Full-screen host. The prototype always fills the device it runs on — phone,
 // tablet or desktop — at real CSS pixels; each screen lays itself out for the

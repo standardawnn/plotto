@@ -1,3 +1,4 @@
+-- [처음 설치하는 새 UT 프로젝트 전용] 이미 운영 중이면 이 파일 대신 docs/ut/migrations/2026-12-v2-upgrade.sql 만 실행하세요.
 -- Plotto 원격 UT 저장소 (UT 전용 Supabase 프로젝트에서 실행하는 것을 권장)
 -- 서버 API(/api/ut/events, /api/admin/*)만 서비스 롤 키로 접근한다. anon/authenticated 에는 권한을 주지 않는다.
 create table if not exists public.ut_event_log (

@@ -1,45 +1,63 @@
 /**
- * 태스크 시작 상태 확인·복구. 앞 태스크에서 실패해도 다음 태스크를 수행할 수 있게 한다.
- * 참여자의 앱 상태를 바꾼 경우(forced) ut_state_reset 으로 무엇을 바꿨는지 기록한다.
+ * 태스크 시작 상태 확인·복구. 앞 태스크에서 실패·일부 진행했어도 다음 태스크를 같은 조건에서 시작할 수 있게 한다.
+ * 현재 앱 상태가 시작 상태와 다르면(참여자가 앞 태스크에서 바꾼 경우 포함) 앱의 UT 관련 저장값을 비우고 시작 상태로 다시 쓴다.
+ * 이렇게 참여자 상태를 강제로 바꾼 경우 forced=true 로 ut_state_reset 에 무엇을 바꿨는지 기록한다(분석에서 구분 가능).
+ * 시작 상태 복구는 UT 빌드에서만 호출되며 실제 사용자 데이터가 아니라 데모 시나리오의 저장값만 다룬다.
  */
 import type { StartStateId } from '../../shared/ut/tasks.js';
-import { clearAppStorage, snapshot, writeOnboarded, writeRevisionCompleted, writeSessionFinished, writeSessionProposed, writeShared } from './appState';
+import { clearAppStorage, clearWorkState, snapshot, writeOnboarded, writeReviewDoneNotCompleted, writeRevisionCompleted, writeSessionFinished, writeSessionProposed, writeShared, type AppSnapshot } from './appState';
 
 export const ONBOARDING_URL = './onboarding/launch.html';
 export const HOME_URL = './mobile.html?flow=briefing';
 
 export type StartResult = { forced: boolean; changes: string[]; navigate: string | null };
 
-const rank: Record<StartStateId, number> = {
-  fresh_install: 0, home_after_onboarding: 1, plan_reviewable: 2, plan_completed: 3, plan_shared: 4,
-  report_resumable: 4, session_proposed: 5, session_finished: 6,
+type Want = { review: 'none' | 'done' | 'completed'; shared: boolean; proposed: boolean; session: 'none' | 'finished' };
+const WANT: Record<Exclude<StartStateId, 'fresh_install'>, Want> = {
+  home_after_onboarding: { review: 'none', shared: false, proposed: false, session: 'none' },
+  plan_reviewable: { review: 'done', shared: false, proposed: false, session: 'none' },
+  report_resumable: { review: 'completed', shared: true, proposed: false, session: 'none' },
+  session_proposed: { review: 'completed', shared: true, proposed: true, session: 'none' },
+  session_finished: { review: 'completed', shared: true, proposed: true, session: 'finished' },
 };
 
-/** screen: 현재 앱 화면 이름(onboarding/... 또는 flow). */
-export function applyStartState(id: StartStateId, screen: string | null): StartResult {
-  const before = snapshot();
-  const changes: string[] = [];
-  let navigate: string | null = null;
+function matches(w: Want, s: AppSnapshot): string[] {
+  const diff: string[] = [];
+  const all = s.reviewed.length > 0 && s.reviewed.every(Boolean) && s.applied.every(Boolean);
+  if (w.review === 'none' && (s.reviewedCount > 0 || s.completedAt)) diff.push('기획안 검토 기록 있음');
+  if (w.review === 'done' && !(all && !s.completedAt)) diff.push('기획안 검토 완료·수정 끝내기 전 상태가 아님');
+  if (w.review === 'completed' && !(all && s.completedAt)) diff.push('수정 끝내기 완료 상태가 아님');
+  if (w.shared !== (s.sharedWith.length > 0 || s.shares.length > 0)) diff.push(w.shared ? '공유 기록 없음' : '공유 기록 있음');
+  if (w.proposed !== s.sessionProposed) diff.push(w.proposed ? 'AI 공동세션 제안 상태 아님' : 'AI 공동세션 제안 기록 있음');
+  if (w.session === 'none' && (s.sessionTime || s.sessionFinished || s.briefingChecked || s.sessions.length)) diff.push('공동세션 기록 있음');
+  if (w.session === 'finished' && !(s.sessionFinished && !s.briefingChecked)) diff.push('공동세션 종료·브리핑 확인 전 상태가 아님');
+  return diff;
+}
 
+export function applyStartState(id: StartStateId): StartResult {
+  const before = snapshot();
   if (id === 'fresh_install') {
     const had = before.onboarded || before.reviewedCount > 0 || before.sharedWith.length > 0 || before.sessionProposed || !!before.sessionTime;
     clearAppStorage();
     try { localStorage.removeItem('plotto-last-login'); } catch { /* ignore */ }
-    if (had) changes.push('앱 기록 초기화');
-    return { forced: had, changes, navigate: ONBOARDING_URL };
+    return { forced: had, changes: had ? ['앱 기록 초기화'] : [], navigate: ONBOARDING_URL };
   }
-
-  const need = rank[id];
+  const want = WANT[id];
+  const changes: string[] = [];
   if (!before.onboarded) { writeOnboarded(); changes.push('온보딩 완료 상태로 설정'); }
-  if (need >= 3 && !before.revisionCompleted) { writeRevisionCompleted(); changes.push('기획안 수정 완료로 설정'); }
-  if (need >= 4 && before.sharedWith.length === 0) { writeShared(['유진', '태훈']); changes.push('기획안 공유(유진·태훈) 완료로 설정'); }
-  if (need >= 5 && !before.sessionProposed) { writeSessionProposed(); changes.push('공동세션 제안 상태로 설정'); }
-  if (need >= 6 && !before.sessionFinished) { writeSessionFinished(); changes.push('공동세션 종료 상태로 설정'); }
-
-  const inOnboarding = !screen || screen.startsWith('onboarding');
-  // 앱 화면은 상태를 메모리에도 들고 있으므로, 저장 값을 바꿨다면 홈을 다시 연다.
-  if (changes.length || inOnboarding) navigate = HOME_URL;
-  // T08: 세션 결과는 홈(브리핑)에서 확인한다. 세션 화면에 남아 있으면 홈으로.
-  if (id === 'session_finished' && screen === 'session') navigate = HOME_URL;
-  return { forced: changes.length > 0, changes, navigate };
+  const diff = matches(want, snapshot());
+  if (diff.length) {
+    clearWorkState();
+    if (want.review === 'done') writeReviewDoneNotCompleted();
+    if (want.review === 'completed') writeRevisionCompleted();
+    if (want.shared) writeShared(['유진', '태훈']);
+    if (want.proposed) writeSessionProposed();
+    if (want.session === 'finished') writeSessionFinished();
+    changes.push(...diff.map(d => `${d} → 시작 상태로 복구`));
+  }
+  // 앱은 상태를 메모리에도 들고 있으므로 매번 홈을 다시 열어 모든 참여자가 같은 화면에서 시작한다.
+  return { forced: changes.length > 0, changes, navigate: HOME_URL };
 }
+
+/** 시작 상태 변경 없이 현재 상태가 시작 상태와 같은지만 확인(재접속 복구용). */
+export const startStateDiff = (id: Exclude<StartStateId, 'fresh_install'>) => matches(WANT[id], snapshot());

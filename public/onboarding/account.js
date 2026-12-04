@@ -50,14 +50,25 @@ async function socialLogin(provider) {
  } catch { error.textContent = '연결하지 못했어요. 잠시 후 다시 시도해 주세요.'; }
 }
 document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
-// UT 참여자(동의 후 UT 상태가 저장된 기기)에게만: 계정 없이 체험하는 입구. 일반 사용자 화면에는 나타나지 않는다.
+// UT 참여자(동의 후 UT 상태가 저장된 기기)에게만: 실제 로그인(카카오·이메일) 대신 "테스트용 로그인"만 보여 준다. 일반 사용자 화면에는 나타나지 않는다.
+// 테스트 계정은 서버 계정을 만들지 않고 이 브라우저 안에서만 동작하는 체험 상태다. 이름은 "서연"이 미리 입력돼 있다(바꿔도 된다).
 (() => {
  let ut = false;
- try { ut = !!localStorage.getItem('ut.plotto.state.v1'); } catch { ut = false; }
+ try { ut = !!localStorage.getItem('ut.plotto.state.v2'); } catch { ut = false; }
  if (!ut) return;
- const button = document.getElementById('login-kakao');
- button.insertAdjacentHTML('afterend', '<button class="social-button" id="login-ut-guest" type="button">로그인 없이 체험하기</button>');
- document.getElementById('login-ut-guest').onclick = () => { try { localStorage.setItem('ut.plotto.guest', '1'); } catch { /* ignore */ } show('name'); };
+ document.documentElement.setAttribute('data-ut-login', '1');
+ const kakao = document.getElementById('login-kakao');
+ kakao.hidden = true;
+ const form = document.getElementById('email-form'); if (form) form.hidden = true;
+ loginPage.querySelectorAll('.social-divider, .recent-login').forEach(el => { el.hidden = true; });
+ loginPage.querySelector('h1').innerHTML = '테스트용 계정으로<br>시작해요';
+ loginPage.querySelector('.account-content > p').textContent = '이 테스트에서는 실제 로그인을 사용하지 않아요. 아래 버튼을 눌러 주세요.';
+ kakao.insertAdjacentHTML('afterend', '<button class="social-button" id="login-ut-guest" type="button" style="background:#385be8;color:#fff;border-color:#385be8">테스트용 로그인</button>');
+ document.getElementById('login-ut-guest').onclick = () => {
+  try { localStorage.setItem('ut.plotto.guest', '1'); } catch { /* ignore */ }
+  const input = document.getElementById('nickname'); if (input && !input.value) input.value = '서연';
+  show('name');
+ };
 })();
 
 // ---- 온보딩 진행 상태: 사용자 정보(user_metadata.plotto_onboarding)에 저장한다. 동의 저장과 같은 방식이라 다른 기기에서도 이어진다 ----
