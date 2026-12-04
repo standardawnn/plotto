@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { DIFFICULTY_LABELS, DIFFICULTY_QUESTION, SCENARIO_INTRO, SURVEY, SURVEY_VERSION, UT_TASKS, type UtTask } from '../../shared/ut/tasks.js';
 import { maskPersonalInfo } from '../../shared/ut/events.js';
-import { snapshot } from './appState';
+import { snapshot, type AppSnapshot } from './appState';
 import { applyStartState } from './startState';
-import { PRE_SATISFIABLE, signalGoal, stateGoal, type Signal } from './goals';
+import { PRE_SATISFIABLE, evaluate, similarVisit, stateWrongs, type Ctx } from './criteria';
+import { homeChip, readLoc, type Loc } from './location';
 import { bindState, emit, flush, flushOnExit, getScreen, initPosthog, onSync, setScreen, syncStatus } from './tracker';
 import { consumeResetParam, loadState, saveState, type TaskRun, type UtState } from './store';
 import { POSTHOG_KEY } from './env';
@@ -68,51 +69,103 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     const res = applyStartState(t.startState, getScreen());
     const at = new Date().toISOString();
     const base = snapshot();
-    update(s => ({ ...s, phase: 'task', taskIndex: index, runs: { ...s.runs, [t.id]: { status: 'active', startedAt: at, hints: 0, baseMarket: base.marketChatTouchedAt } } }));
+    update(s => ({ ...s, phase: 'task', taskIndex: index, runs: { ...s.runs, [t.id]: { status: 'active', startedAt: at, hints: 0, base, locs: [], marks: [], wrongKinds: [] } } }));
     emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required }, t.id);
     if (res.forced || res.changes.length || t.startState === 'fresh_install') emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate }, t.id);
     if (res.navigate) navigate(res.navigate);
     setDraft({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setOpen(true);
     if (PRE_SATISFIABLE.includes(t.goal)) {
-      const d = stateGoal(t.goal, snapshot(), { marketChatTouchedAt: base.marketChatTouchedAt });
-      if (d) setTimeout(() => reachGoal(t, d, true), 0);
+      setTimeout(() => {
+        const r = utRef.current.runs[t.id];
+        if (!r) return;
+        const ev = evaluate(t.goal, buildCtx(r, null, null));
+        if (ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts }, true);
+      }, 0);
     }
   }, [navigate, reachGoal, update]);
 
-  // ---- 상태 기반 목표 감시 (1초) ----
+  // ---- 판정용 문맥: 앱 상태 + 이번 태스크 중의 위치·신호 ----
+  const locRef = useRef<Loc | null>(null);
+  const buildCtx = (r: TaskRun, loc: Loc | null, chip: string | null): Ctx => {
+    const locs = r.locs ?? [];
+    const onb = (r.marks ?? []).find(m => m.name === 'onboarding_seen');
+    return {
+      snap: snapshot(), base: (r.base as AppSnapshot) ?? snapshot(),
+      log: { startedAt: r.startedAt ?? new Date(0).toISOString(), locs, marks: r.marks ?? [] },
+      chip, loc, seen: utRef.current.seen ?? [],
+      // T01: 온보딩 화면을 거친 뒤 앱 화면에 들어간 경우만 "홈 진입"
+      appFlow: onb ? locs.some(l => l.at >= onb.at) : false,
+    };
+  };
+  const frameParts = () => {
+    let win: Window | null = null, doc: Document | null = null;
+    try { win = frame.current?.contentWindow ?? null; doc = frame.current?.contentDocument ?? null; } catch { /* cross-origin */ }
+    return { win, doc };
+  };
+  const recordWrong = useCallback((t: UtTask, kind: string, label: string, location: string | null) => {
+    const r = utRef.current.runs[t.id];
+    if (!r || r.status !== 'active' || (r.wrongKinds ?? []).includes(kind)) return;
+    update(s => ({ ...s, runs: { ...s.runs, [t.id]: { ...s.runs[t.id], wrongKinds: [...(s.runs[t.id].wrongKinds ?? []), kind] } } }));
+    emit('ut_wrong_target', { kind, label, location }, t.id);
+  }, [update]);
+
+  const addMark = useCallback((name: string, props: Record<string, unknown>) => {
+    const s0 = utRef.current, t = s0.mode === 'task' && s0.phase === 'task' ? UT_TASKS[s0.taskIndex] : null;
+    if (!t || s0.runs[t.id]?.status !== 'active') return;
+    const at = new Date().toISOString();
+    update(s => ({ ...s, runs: { ...s.runs, [t.id]: { ...s.runs[t.id], marks: [...(s.runs[t.id].marks ?? []).slice(-99), { name, at, props }] } } }));
+  }, [update]);
+
+  // ---- 앱 안 위치 추적(0.5초) + 성공 조건·잘못된 대상 감시 ----
   useEffect(() => {
-    if (!task || !run || run.goalAt || run.status !== 'active') return;
     const id = window.setInterval(() => {
-      const r = utRef.current.runs[task.id] as RunWithBase | undefined;
-      if (!r || r.goalAt) return;
-      const d = stateGoal(task.goal, snapshot(), { marketChatTouchedAt: r.baseMarket ?? null });
-      if (d) reachGoal(task, d);
-    }, 1000);
+      if (!utRef.current.consentAt) return;
+      const { win, doc } = frameParts();
+      const loc = readLoc(win, doc);
+      const prev = locRef.current;
+      const s0 = utRef.current;
+      const t = s0.mode === 'task' && s0.phase === 'task' ? UT_TASKS[s0.taskIndex] : null;
+      if (loc && loc.key !== prev?.key) {
+        locRef.current = loc;
+        const at = new Date().toISOString();
+        const cur = s0.mode === 'task' && (s0.phase === 'task' || s0.phase === 'feedback') ? UT_TASKS[s0.taskIndex]?.id ?? null : null;
+        emit('ut_location', { key: loc.key, label: loc.label, flow: loc.flow }, cur);
+        update(s => {
+          const seen = s.seen ?? [];
+          const runs = { ...s.runs };
+          if (t && runs[t.id]?.status === 'active') runs[t.id] = { ...runs[t.id], locs: [...(runs[t.id].locs ?? []).slice(-199), { k: loc.key, at }] };
+          return { ...s, runs, seen: seen.includes(loc.key) ? seen : [...seen, loc.key].slice(-80) };
+        });
+      } else if (!loc) locRef.current = null;
+      const r = t ? utRef.current.runs[t.id] : undefined;
+      if (!t || !r || r.status !== 'active') return;
+      const ctx = buildCtx(r, loc ?? locRef.current, loc ? homeChip(doc) : null);
+      if (loc) { const w = similarVisit(t.goal, loc, ctx); if (w && loc.key !== prev?.key) recordWrong(t, w.kind, w.label, loc.key); else if (w && !(r.wrongKinds ?? []).includes(w.kind)) recordWrong(t, w.kind, w.label, loc.key); }
+      for (const w of stateWrongs(t.goal, ctx)) recordWrong(t, w.kind, w.label, loc?.key ?? null);
+      if (!r.goalAt) { const ev = evaluate(t.goal, ctx); if (ev.met) reachGoal(t, { ...ev.detail, facts: ev.facts }); }
+    }, 500);
     return () => clearInterval(id);
-  }, [task, run, reachGoal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, reachGoal, recordWrong, update]);
 
   // ---- 앱 화면 신호: 화면 이동, 앱 이벤트 ----
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
       const d = e.data;
-      let sig: Signal | null = null;
       if (d?.type === 'plotto:route' && typeof d.flow === 'string') {
         if (getScreen() !== d.flow) { setScreen(d.flow); emit('ut_screen_viewed', { screen: d.flow, entry: d.entry || '' }, currentTaskId()); }
-        sig = { kind: 'route', flow: d.flow };
       } else if (d?.type === 'plotto:ut-mark' && typeof d.name === 'string') {
         const props = (d.props && typeof d.props === 'object') ? d.props : {};
         if (d.name === 'app_event') emit('ut_app_event', { name: String(props.app_event || ''), props }, currentTaskId());
         else emit('ut_app_event', { name: d.name, props }, currentTaskId());
-        sig = { kind: 'mark', name: d.name, props };
+        addMark(d.name, props);
       }
-      const s = utRef.current, t = s.mode === 'task' && s.phase === 'task' ? UT_TASKS[s.taskIndex] : null;
-      if (sig && t && s.runs[t.id]?.status === 'active') { const g = signalGoal(t.goal, sig, snapshot()); if (g) reachGoal(t, g); }
     };
     const currentTaskId = () => { const s = utRef.current; return s.mode === 'task' && (s.phase === 'task' || s.phase === 'feedback') ? UT_TASKS[s.taskIndex]?.id ?? null : null; };
     addEventListener('message', onMessage);
     return () => removeEventListener('message', onMessage);
-  }, [frame, reachGoal]);
+  }, [frame, addMark]);
 
   // ---- 앱 화면 클릭·온보딩 화면 이동 (iframe 문서에 붙인다) ----
   useEffect(() => {
@@ -144,7 +197,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
         let last = '';
         const poll = () => {
           const page = doc!.body?.dataset.page || 'launcher';
-          if (page !== last) { last = page; const name = `onboarding/${page}`; setScreen(name); emit('ut_screen_viewed', { screen: name }, taskId()); }
+          if (page !== last) { last = page; const name = `onboarding/${page}`; setScreen(name); emit('ut_screen_viewed', { screen: name }, taskId()); addMark('onboarding_seen', { page }); }
         };
         poll(); pageTimer = window.setInterval(poll, 700);
       }
@@ -161,7 +214,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     el.addEventListener('load', attach);
     attach();
     return () => { el.removeEventListener('load', attach); clearInterval(pageTimer); };
-  }, [frame]);
+  }, [frame, addMark]);
 
   // ---- 접속 중 표시, 이탈 기록 ----
   useEffect(() => {
@@ -193,11 +246,27 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     emit('ut_started', { mode, tasks: mode === 'task' ? UT_TASKS.map(t => `${t.id}@v${t.version}`) : [] });
     if (mode === 'task') startTask(0); else update(s => ({ ...s, phase: 'task' }));
   };
+  /** 완료 응답·건너뛰기·종료 시점의 실제 상태. 참여자의 응답과 별개로 "그 순간 정말 성공 조건이 충족돼 있었는지"를 남긴다. */
+  const checkAtClaim = (t: UtTask, how: 'submitted' | 'skipped' | 'test_ended') => {
+    const r = utRef.current.runs[t.id];
+    if (!r) return;
+    const { win, doc } = frameParts();
+    const loc = readLoc(win, doc) ?? locRef.current;
+    const ev = evaluate(t.goal, buildCtx(r, loc, loc ? homeChip(doc) : null));
+    if (ev.met && !r.goalAt) reachGoal(t, { ...ev.detail, facts: ev.facts });
+    emit('ut_task_check', {
+      how, goal_met: ev.met, facts: ev.facts, state: ev.detail,
+      location: loc?.key ?? null, location_label: loc?.label ?? null,
+      wrong_kinds: r.wrongKinds ?? [], last_locations: (r.locs ?? []).slice(-6).map(l => l.k),
+    }, t.id);
+  };
   const finishTask = (kind: 'submitted' | 'skipped') => {
     if (!task || !run) return;
+    checkAtClaim(task, kind);
     const at = new Date().toISOString();
     const duration = run.startedAt ? Date.parse(at) - Date.parse(run.startedAt) : null;
-    emit(kind === 'submitted' ? 'ut_task_submitted' : 'ut_task_skipped', { duration_ms: duration, goal_reached: !!run.goalAt, hints: run.hints ?? 0 }, task.id);
+    const goalNow = !!utRef.current.runs[task.id]?.goalAt;
+    emit(kind === 'submitted' ? 'ut_task_submitted' : 'ut_task_skipped', { duration_ms: duration, goal_reached: goalNow, hints: run.hints ?? 0 }, task.id);
     update(s => ({ ...s, phase: 'feedback', runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: 'feedback', endedAt: at, ...(kind === 'skipped' ? { skipped: true } : {}) } } }));
   };
   const submitFeedback = () => {
@@ -222,6 +291,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     setHintNote(''); setHintOpen(false);
   };
   const endEarly = () => {
+    if (task && run?.status === 'active') checkAtClaim(task, 'test_ended');
     if (task && run?.status === 'active') emit('ut_task_skipped', { duration_ms: run.startedAt ? Date.now() - Date.parse(run.startedAt) : null, goal_reached: !!run.goalAt, reason: 'test_ended' }, task.id);
     update(s => ({ ...s, phase: 'survey' }));
   };

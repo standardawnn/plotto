@@ -15,6 +15,7 @@ export default function handler(req: Req, res: Res) {
       store: getStore()?.kind ?? null,
       posthog_project_id: process.env.POSTHOG_PROJECT_ID || null,
       posthog_ui_host: process.env.POSTHOG_UI_HOST || 'https://us.posthog.com',
+      posthog_forward: !!(process.env.POSTHOG_PROJECT_KEY || process.env.VITE_POSTHOG_KEY),
       posthog_query_enabled: !!(process.env.POSTHOG_PERSONAL_API_KEY && process.env.POSTHOG_PROJECT_ID),
       link_keys: (process.env.UT_LINK_KEYS || '').split(',').map(s => s.trim()).filter(Boolean).length,
     },

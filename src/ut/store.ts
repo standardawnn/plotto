@@ -12,7 +12,13 @@ export type TaskRun = {
   hints?: number;
   endedAt?: string;
   skipped?: boolean;
-  baseMarket?: string | null;
+  /** 시작 시점의 앱 상태(판정에서 이번 태스크 중의 변화를 구분) */
+  base?: unknown;
+  /** 이번 태스크 중 방문한 위치·앱 신호(판정 근거) */
+  locs?: { k: string; at: string }[];
+  marks?: { name: string; at: string; props: Record<string, unknown> }[];
+  /** 이미 기록한 유사·잘못된 대상 종류(중복 기록 방지) */
+  wrongKinds?: string[];
 };
 
 export type UtPhase = 'consent' | 'declined' | 'intro' | 'task' | 'feedback' | 'survey' | 'done';
@@ -27,6 +33,8 @@ export type UtState = {
   runs: Record<string, TaskRun>;
   seq: number;
   completedAt?: string;
+  /** 지금까지 방문한 앱 위치(태스크가 바뀌어도 유지) */
+  seen?: string[];
 };
 
 const PARTICIPANT_KEY = 'ut.plotto.participant'; // 'plotto' 로 시작하지 않게: public/host.js 의 1회 초기화가 plotto* 키를 지운다

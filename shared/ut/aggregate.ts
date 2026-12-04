@@ -4,6 +4,8 @@
  */
 import { UT_TASKS, type UtTask } from './tasks.js';
 import type { UtEvent } from './events.js';
+import { judgeRun, VERDICT_LABEL, type Verdict, type WrongTarget } from './judge.js';
+import { checkAnswer, type AnswerCheck } from './answerCheck.js';
 
 export type StoredEvent = UtEvent & { received_at?: string };
 
@@ -30,6 +32,29 @@ export type TaskResult = {
   first_click: string | null;
   screens: string[];
   app_events: { name: string; props: Record<string, unknown> }[];
+  // ---- 판정(참여자의 완료 응답과 실제 성공을 분리) ----
+  verdict: Verdict;
+  verdict_label: string;
+  verdict_reasons: string[];
+  /** 잘못된 화면·대상에 접근한 뒤 정답 경로로 복귀해 성공한 경우 */
+  recovered: boolean;
+  /** 참여자의 응답: 완료 버튼 / 건너뛰기 / 응답 없음 */
+  claim: 'submitted' | 'skipped' | 'none';
+  claimed_at: string | null;
+  /** 완료 응답 시점에 실제로 성공 조건이 충족돼 있었는지(앱 상태 기준) */
+  goal_met_at_claim: boolean;
+  wrong_targets: WrongTarget[];
+  /** 이동 경로(앱 안의 세부 위치) */
+  path: { at: string; key: string; label: string }[];
+  last_location: string | null;
+  /** 완료 응답 시점의 위치와 판정 근거 */
+  claim_location: string | null;
+  claim_location_label: string | null;
+  evidence: string[];
+  state_at_claim: Record<string, unknown> | null;
+  /** 응답 시점에 앱 상태로 다시 확인한 성공 조건(없으면 null) */
+  check_goal_met: boolean | null;
+  answer_check: AnswerCheck;
 };
 
 export type SessionState = 'active' | 'idle' | 'completed' | 'abandoned';
@@ -53,6 +78,8 @@ export type SessionSummary = {
   tasks_done: number;   // 제출 또는 건너뛴 태스크 수
   tasks_total: number;
   goals_reached: number;
+  verdicts: Record<Verdict, number>;
+  recovered_count: number;
   posthog_session_ids: string[];
   recent: { at: string; event: string; label: string; task_id: string | null }[];
   tasks: TaskResult[];
@@ -69,6 +96,11 @@ export type TaskStats = {
   submitted: number;
   skipped: number;
   submitted_without_goal: number;
+  /** 판정 집계(태스크를 끝낸 실행 기준). success_rate 는 실제 성공 조건 충족 비율이고, 판정은 응답과 실제를 비교한 것 */
+  verdicts: Record<Verdict, number>;
+  recovered: number;
+  false_success_rate: number | null;
+  answers: { correct: number; partial: number; incorrect: number; empty: number };
   success_rate: number | null;     // goal_reached / started
   avg_ms: number | null;
   median_ms: number | null;
@@ -117,6 +149,10 @@ function label(e: StoredEvent): string {
     case 'ut_state_reset': return `${e.task_id ?? ''} 시작 상태 ${p.forced ? '강제 복구' : '확인'}`;
     case 'ut_task_feedback': return `${e.task_id} 평가 제출`;
     case 'ut_app_event': return `앱 · ${String(p.name || '')}`;
+    case 'ut_location': return `위치 · ${String(p.label || p.key || '')}`;
+    case 'ut_wrong_target': return `${e.task_id ?? ''} 유사·잘못된 대상 · ${String(p.label || p.kind || '')}`;
+    case 'ut_task_check': return `${e.task_id ?? ''} 응답 시점 확인 · 성공 조건 ${p.goal_met ? '충족' : '미충족'}`;
+    case 'ut_task_verdict': return `${e.task_id ?? ''} 판정 · ${VERDICT_LABEL[(p.verdict as Verdict) ?? 'failure'] ?? String(p.verdict)}`;
     case 'ut_consent_given': return '참여 동의';
     case 'ut_started': return `테스트 시작(${e.test_mode === 'free' ? '자유 사용' : '태스크'})`;
     case 'ut_survey_submitted': return '사후 설문 제출';
@@ -132,7 +168,16 @@ function emptyTask(task: UtTask): TaskResult {
     goal_reached: false, goal_reached_at: null, pre_satisfied: false, self_reported_done: false, duration_ms: null,
     hints: 0, resets: 0, forced_resets: 0, difficulty: null, answer: null, clicks: 0, rage_clicks: 0, first_click: null,
     screens: [], app_events: [],
+    verdict: 'not_started', verdict_label: VERDICT_LABEL.not_started, verdict_reasons: [], recovered: false, claim: 'none', claimed_at: null,
+    goal_met_at_claim: false, wrong_targets: [], path: [], last_location: null, claim_location: null, claim_location_label: null,
+    evidence: [], state_at_claim: null, check_goal_met: null, answer_check: checkAnswer('', null),
   };
+}
+
+function countVerdicts(tasks: TaskResult[]): Record<Verdict, number> {
+  const out: Record<Verdict, number> = { success: 0, false_success: 0, unaware_success: 0, failure: 0, in_progress: 0, not_started: 0 };
+  for (const t of tasks) out[t.verdict]++;
+  return out;
 }
 
 export function summarizeSessions(events: StoredEvent[], now = Date.now()): SessionSummary[] {
@@ -151,7 +196,7 @@ export function summarizeSessions(events: StoredEvent[], now = Date.now()): Sess
       build_version: list[0].build_version ?? null, task_set_version: list[0].task_set_version ?? null,
       consent_at: null, started_at: null, last_activity_at: list[list.length - 1].occurred_at, completed_at: null, abandoned_at: null,
       status: 'idle', current_task_id: null, current_task_started_at: null, current_screen: null,
-      tasks_done: 0, tasks_total: UT_TASKS.length, goals_reached: 0, posthog_session_ids: [], recent: [], tasks: [], survey: null,
+      tasks_done: 0, tasks_total: UT_TASKS.length, goals_reached: 0, verdicts: countVerdicts([]), recovered_count: 0, posthog_session_ids: [], recent: [], tasks: [], survey: null,
       event_count: list.length,
     };
     const phIds = new Set<string>();
@@ -179,12 +224,35 @@ export function summarizeSessions(events: StoredEvent[], now = Date.now()): Sess
           }
           break;
         case 'ut_task_goal_reached':
-          if (task && !task.goal_reached) { task.goal_reached = true; task.goal_reached_at = e.occurred_at; task.pre_satisfied = !!p.pre_satisfied; }
+          if (task && !task.goal_reached) {
+            task.goal_reached = true; task.goal_reached_at = e.occurred_at; task.pre_satisfied = !!p.pre_satisfied;
+            const f = (p.detail as { facts?: unknown } | undefined)?.facts;
+            if (Array.isArray(f) && !task.evidence.length) task.evidence = f.map(String);
+          }
+          break;
+        case 'ut_location':
+          if (task) {
+            const key = String(p.key || ''), lab = String(p.label || key);
+            task.path.push({ at: e.occurred_at, key, label: lab }); task.last_location = lab;
+          }
+          break;
+        case 'ut_wrong_target':
+          if (task) task.wrong_targets.push({ kind: String(p.kind || ''), label: String(p.label || p.kind || ''), at: e.occurred_at, location: typeof p.location === 'string' ? p.location : undefined });
+          break;
+        case 'ut_task_check':
+          if (task) {
+            task.claim_location = typeof p.location === 'string' ? p.location : null;
+            task.claim_location_label = typeof p.location_label === 'string' ? p.location_label : null;
+            if (Array.isArray(p.facts)) task.evidence = (p.facts as unknown[]).map(String);
+            task.state_at_claim = (p.state as Record<string, unknown>) ?? null;
+            task.check_goal_met = typeof p.goal_met === 'boolean' ? p.goal_met : null;
+          }
           break;
         case 'ut_task_submitted':
         case 'ut_task_skipped':
           if (task) {
             task.outcome = e.event === 'ut_task_submitted' ? 'submitted' : 'skipped';
+            task.claim = e.event === 'ut_task_submitted' ? 'submitted' : 'skipped'; task.claimed_at = e.occurred_at;
             task.self_reported_done = e.event === 'ut_task_submitted';
             task.ended_at = e.occurred_at;
             if (typeof p.duration_ms === 'number') task.duration_ms = p.duration_ms;
@@ -221,6 +289,18 @@ export function summarizeSessions(events: StoredEvent[], now = Date.now()): Sess
     if (s.completed_at) s.status = 'completed';
     else if (s.abandoned_at && t(s.abandoned_at) >= t(lastNonHeartbeat?.occurred_at ?? s.abandoned_at)) s.status = now - last < ACTIVE_MS ? 'active' : 'abandoned';
     else s.status = now - last < ACTIVE_MS ? 'active' : now - last < IDLE_MS ? 'idle' : 'abandoned';
+    // 판정: 응답과 실제 성공을 비교. 세션이 끝났거나 이탈한 뒤에도 끝나지 않은 태스크는 "완료로 응답하지 않고 끝남"으로 본다.
+    const sessionOver = s.status === 'abandoned' || s.status === 'completed';
+    for (const r of s.tasks) {
+      if (r.attempts === 0) continue;
+      const ended = r.claim !== 'none' || sessionOver;
+      const v = judgeRun({ started: true, ended, claim: r.claim, claimAt: r.claimed_at, goalAt: r.goal_reached_at, preSatisfied: r.pre_satisfied, wrong: r.wrong_targets, checkGoalMet: r.check_goal_met });
+      r.verdict = v.verdict; r.verdict_label = VERDICT_LABEL[v.verdict]; r.verdict_reasons = v.reasons; r.recovered = v.recovered; r.goal_met_at_claim = v.goal_met_at_claim;
+      const st = r.state_at_claim as { session_time?: unknown } | null;
+      r.answer_check = checkAnswer(r.task_id, r.answer, { session_time: typeof st?.session_time === 'string' ? st.session_time : null });
+    }
+    s.verdicts = countVerdicts(s.tasks);
+    s.recovered_count = s.tasks.filter(x => x.recovered).length;
     s.recent = list.filter(e => e.event !== 'ut_heartbeat').slice(-12).reverse()
       .map(e => ({ at: e.occurred_at, event: e.event, label: label(e), task_id: e.task_id }));
     out.push(s);
@@ -251,6 +331,10 @@ export function overview(sessions: SessionSummary[]): Overview {
       submitted: rs.filter(x => x.r.outcome === 'submitted').length,
       skipped: rs.filter(x => x.r.outcome === 'skipped').length,
       submitted_without_goal: rs.filter(x => x.r.outcome === 'submitted' && !x.r.goal_reached).length,
+      verdicts: countVerdicts(rs.map(x => x.r)),
+      recovered: rs.filter(x => x.r.recovered).length,
+      false_success_rate: (() => { const j = rs.filter(x => ['success', 'false_success', 'unaware_success', 'failure'].includes(x.r.verdict)); return j.length ? j.filter(x => x.r.verdict === 'false_success').length / j.length : null; })(),
+      answers: { correct: rs.filter(x => x.r.answer_check.status === 'correct').length, partial: rs.filter(x => x.r.answer_check.status === 'partial').length, incorrect: rs.filter(x => x.r.answer_check.status === 'incorrect').length, empty: rs.filter(x => x.r.answer_check.status === 'empty').length },
       success_rate: rs.length ? goal / rs.length : null,
       avg_ms: ended.length ? Math.round(avg(ended)!) : null,
       median_ms: median(ended),

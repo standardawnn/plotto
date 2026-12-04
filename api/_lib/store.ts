@@ -14,6 +14,8 @@ export type Store = {
   kind: 'supabase' | 'file';
   insert(events: StoredEvent[]): Promise<{ inserted: number }>;
   list(opts: { from: string; afterReceived?: string; limit?: number }): Promise<StoredEvent[]>;
+  /** 한 테스트 세션의 모든 이벤트(판정 계산용) */
+  session(sessionId: string): Promise<StoredEvent[]>;
 };
 
 const COLUMNS = 'event_id,ut_session_id,participant_id,event,task_id,task_version,task_set_version,test_mode,build_version,screen,device,seq,occurred_at,received_at,posthog_session_id,posthog_distinct_id,props';
@@ -42,6 +44,19 @@ function supabaseStore(url: string, key: string, table: string): Store {
       if (!r.ok) throw new Error(`store insert ${r.status}: ${(await r.text()).slice(0, 200)}`);
       const rows = await r.json() as unknown[];
       return { inserted: rows.length };
+    },
+    async session(sessionId) {
+      const out: StoredEvent[] = [];
+      for (let offset = 0; offset < 20000; offset += 1000) {
+        const q = new URLSearchParams({ select: COLUMNS, order: 'occurred_at.asc,seq.asc', limit: '1000', offset: String(offset) });
+        q.append('ut_session_id', `eq.${sessionId}`);
+        const r = await fetch(`${base}?${q}`, { headers });
+        if (!r.ok) throw new Error(`store session ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        const rows = await r.json() as StoredEvent[];
+        out.push(...rows);
+        if (rows.length < 1000) break;
+      }
+      return out;
     },
     async list({ from, afterReceived, limit = 20000 }) {
       const out: StoredEvent[] = [];
@@ -80,6 +95,7 @@ function fileStore(path: string): Store {
       chain = run.then(() => undefined, () => undefined);
       return run;
     },
+    async session(sessionId) { return (await read()).filter(e => e.ut_session_id === sessionId); },
     async list({ from, afterReceived }) {
       return (await read()).filter(e => e.occurred_at >= from && (!afterReceived || (e.received_at ?? '') >= afterReceived))
         .sort((a, b) => (a.received_at ?? '').localeCompare(b.received_at ?? '') || a.event_id.localeCompare(b.event_id));

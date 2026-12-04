@@ -8,6 +8,9 @@ const LEGACY_REVIEW_KEY = 'plotto-document-revision-v2';
 const WORK_KEY = 'plotto-work-status-v1';
 const JOURNEY_KEY = 'plotto-journey';
 const MESSAGES_KEY = 'plotto-messages-v1';
+const PARTICIPANTS_KEY = 'plotto-session-participants-v1';
+/** 시나리오의 UT 대상 프로젝트(마케팅 공모전)·참여자(서연)의 앱 저장 키 */
+const DEMO_PREFIX = 'plotto-demo:v1:marketing:seoyeon:';
 
 export type Review = { reviewed: boolean[]; applied: boolean[]; completedAt?: string };
 export type AppSnapshot = {
@@ -21,6 +24,21 @@ export type AppSnapshot = {
   sessionTime: string | null;
   sessionFinished: boolean;
   briefingChecked: boolean;
+  // ---- 판정용 세부 상태 ----
+  reviewed: boolean[];
+  applied: boolean[];
+  completedAt: string | null;
+  /** 마케팅 공모전 프로젝트에서 확정한 공유 기록 */
+  shares: { id: string; fileId: string; recipientIds: string[]; sharedAt: string }[];
+  /** 저장한 기획안 버전 ID(마케팅 기획안) */
+  savedVersionIds: string[];
+  /** 확정한 공동세션 기록 */
+  sessions: { title: string; slotStart: string | null; participantIds: string[] }[];
+  /** 공동세션 상대 선택(tae=태훈, yu=유진) */
+  participants: string[] | null;
+  sessionTopic: string | null;
+  /** AI 대화별 마지막 대화 시각 */
+  aiTouched: Record<string, string>;
 };
 
 const json = <T,>(s: string | null, fallback: T): T => { try { return (JSON.parse(s || 'null') as T) ?? fallback; } catch { return fallback; } };
@@ -57,7 +75,30 @@ export function snapshot(): AppSnapshot {
     sessionTime: typeof journey.sessionTime === 'string' ? journey.sessionTime : null,
     sessionFinished: !!journey.sessionFinished,
     briefingChecked: !!work.briefingChecked,
+    reviewed: review?.reviewed ?? [],
+    applied: review?.applied ?? [],
+    completedAt: review?.completedAt ?? null,
+    shares: demoActivity().shares,
+    savedVersionIds: demoVersions().map(v => v.id),
+    sessions: demoActivity().sessions,
+    participants: (() => { const p = json<{ ids?: string[] } | null>(ss(PARTICIPANTS_KEY), null); return Array.isArray(p?.ids) ? p!.ids! : null; })(),
+    sessionTopic: typeof journey.sessionTopic === 'string' ? journey.sessionTopic : null,
+    aiTouched: Object.fromEntries(Object.entries(messages.ai ?? {}).filter(([, v]) => v?.lastAt).map(([k, v]) => [k, v.lastAt as string])),
   };
+}
+
+function demoActivity() {
+  const a = json<{ shares?: unknown[]; sessions?: unknown[] }>(ls(`${DEMO_PREFIX}activity`), {});
+  const shares = (Array.isArray(a.shares) ? a.shares : []) as { id: string; fileId: string; recipientIds: string[]; sharedAt: string }[];
+  const sessions = (Array.isArray(a.sessions) ? a.sessions : []) as { title?: string; slot?: { startAt?: string } | null; participantIds?: string[] }[];
+  return {
+    shares: shares.filter(x => x && typeof x.id === 'string').map(x => ({ id: x.id, fileId: x.fileId, recipientIds: Array.isArray(x.recipientIds) ? x.recipientIds : [], sharedAt: x.sharedAt })),
+    sessions: sessions.map(x => ({ title: String(x.title ?? ''), slotStart: x.slot?.startAt ?? null, participantIds: Array.isArray(x.participantIds) ? x.participantIds : [] })),
+  };
+}
+function demoVersions() {
+  const v = json<{ id?: string }[]>(ls(`${DEMO_PREFIX}doc:marketing-plan`), []);
+  return (Array.isArray(v) ? v : []).filter(x => x && typeof x.id === 'string') as { id: string }[];
 }
 
 // ---- 시작 상태 복구에 쓰는 쓰기 함수 (앱이 쓰는 형식 그대로) ----

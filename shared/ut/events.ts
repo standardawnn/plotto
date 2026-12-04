@@ -7,8 +7,12 @@ export const UT_EVENTS = [
   'ut_consent_given',      // 참여 동의 (동의 이전에는 아무것도 기록하지 않는다)
   'ut_started',            // 테스트 시작 (모드 선택 후)
   'ut_task_started',
-  'ut_task_goal_reached',  // 실제 성공 조건 충족 (앱 상태로 판정)
-  'ut_task_submitted',     // 참여자가 "완료했어요"를 누름 (성공 여부와 별개)
+  'ut_task_goal_reached',  // 실제 성공 조건 충족 (앱 상태·대상·행동으로 판정, 완료 버튼과 무관)
+  'ut_task_submitted',     // 참여자가 "완료했어요"를 누름 (주관적 완료 응답. 성공 여부와 별개)
+  'ut_task_check',         // 완료·건너뛰기·종료 시점의 실제 상태(현재 화면, 판정 근거, 앱 상태 요약)
+  'ut_location',           // 앱 안에서 실제로 있는 화면(다이얼 카드·문서 검토·AI 대화 등 세부 위치)
+  'ut_wrong_target',       // 유사 화면·잘못된 대상에 접근함(오인 성공 분석용)
+  'ut_task_verdict',       // 서버가 계산한 태스크 판정(정상 성공/오인 성공/성공 미인지/실패 + 답변 정확도). 클라이언트가 보낼 수 없다
   'ut_task_skipped',
   'ut_hint_requested',
   'ut_state_reset',        // 시작 상태 복구 (forced=true 면 참여자 상태를 강제로 바꿈)
@@ -25,6 +29,9 @@ export const UT_EVENTS = [
 export type UtEventName = typeof UT_EVENTS[number];
 
 /** PostHog 로 보내지 않는 이벤트 (백오피스 실시간 표시 전용). */
+/** 서버만 만들 수 있는 이벤트(참여자 화면에서 보내면 거부한다). */
+export const SERVER_ONLY_EVENTS: readonly UtEventName[] = ['ut_task_verdict'];
+
 export const STORE_ONLY_EVENTS: readonly UtEventName[] = ['ut_heartbeat'];
 
 export type TestMode = 'task' | 'free';

@@ -3,7 +3,8 @@
  * - UT 링크 키(x-ut-key 또는 ?k=)가 UT_LINK_KEYS 중 하나여야 한다. 키가 설정되지 않으면 받지 않는다(fail closed).
  * - 형식 검증 후 event_id 기준으로 중복 없이 저장한다. 서술형 응답은 저장 전에 한 번 더 개인정보를 가린다.
  */
-import { MAX_BATCH, maskPersonalInfo, validateEvent } from '../../shared/ut/events.js';
+import { MAX_BATCH, SERVER_ONLY_EVENTS, maskPersonalInfo, validateEvent } from '../../shared/ut/events.js';
+import { deriveVerdicts } from '../_lib/verdict.js';
 import type { StoredEvent } from '../../shared/ut/aggregate.js';
 import { getStore } from '../_lib/store.js';
 import { query, readJson, send, type Req, type Res } from '../_lib/http.js';
@@ -42,7 +43,7 @@ export default async function handler(req: Req, res: Res) {
 
   const ok: StoredEvent[] = [], rejected: { event_id?: unknown; reason: string }[] = [];
   for (const e of events) {
-    const why = validateEvent(e);
+    const why = validateEvent(e) ?? (SERVER_ONLY_EVENTS.includes((e as StoredEvent).event) ? 'server only event' : null);
     if (why) { rejected.push({ event_id: (e as { event_id?: unknown })?.event_id, reason: why }); continue; }
     const x = e as StoredEvent;
     ok.push({ ...x, props: maskProps(x.props || {}) });
@@ -50,7 +51,9 @@ export default async function handler(req: Req, res: Res) {
   if (ok.length && !allow(ok[0].participant_id, ok.length)) return send(res, 429, { error: 'rate_limited' });
   try {
     const { inserted } = await store.insert(ok);
-    return send(res, 200, { accepted: ok.length, inserted, duplicates: ok.length - inserted, rejected });
+    // 태스크 판정(정상 성공/오인 성공/성공 미인지/실패 + 답변 정확도)은 정답을 아는 서버가 계산한다. 실패해도 참여자 진행에는 영향이 없다.
+    const verdicts = inserted ? await deriveVerdicts(store, ok).catch(() => 0) : 0;
+    return send(res, 200, { accepted: ok.length, inserted, duplicates: ok.length - inserted, rejected, verdicts });
   } catch (err) {
     console.error('[ut] insert failed', err);
     return send(res, 502, { error: 'store_failed' }); // 참여자 화면은 대기열에 두고 다시 보낸다

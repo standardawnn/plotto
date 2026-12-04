@@ -5,10 +5,12 @@
  * - 기록이 없으면 빈 상태를 보여 준다. 가상의 수치를 만들지 않는다.
  */
 import { overview, summarizeSessions, type SessionSummary, type StoredEvent, type TaskResult, type TaskStats } from '../shared/ut/aggregate';
+import { VERDICT_LABEL, type Verdict } from '../shared/ut/judge';
+import { ANSWER_LABEL } from '../shared/ut/answerCheck';
 
-type Meta = { purpose: string; startStateDetail: string; successCriteria: string; answerCriteria: string; metrics: string[]; mismatches: string[] } | null;
+type Meta = { purpose: string; startStateDetail: string; successCriteria: string; wrongTargets: string[]; answerCriteria: string; metrics: string[]; mismatches: string[] } | null;
 type TaskDef = { id: string; version: number; order: number; title: string; prompt: string; required: boolean; goal: string; followUp: { id: string; question: string }; meta: Meta };
-type Config = { store: string | null; posthog_project_id: string | null; posthog_ui_host: string; posthog_query_enabled: boolean; link_keys: number };
+type Config = { store: string | null; posthog_forward?: boolean; posthog_project_id: string | null; posthog_ui_host: string; posthog_query_enabled: boolean; link_keys: number };
 type SurveyQ = { id: string; kind: 'scale' | 'text'; question: string };
 
 const POLL_MS = 4000;
@@ -32,6 +34,8 @@ let posthogSync: { enabled: boolean; ok?: boolean; checked_at?: string; sessions
 let sessions: SessionSummary[] = [];
 let page = 'live';
 let device = '전체 기기';
+let verdictFilter = 'all';
+let falseOnly = false;
 let search = '';
 let openSession: string | null = null;
 let timer: number | undefined;
@@ -115,7 +119,7 @@ async function checkPosthog() {
   render();
 }
 
-const filtered = () => sessions.filter(s => device === '전체 기기' || (device === '모바일' ? s.device === 'mobile' : s.device === 'desktop'))
+const filtered = () => sessions.filter(s => !falseOnly || s.verdicts.false_success > 0).filter(s => device === '전체 기기' || (device === '모바일' ? s.device === 'mobile' : s.device === 'desktop'))
   .filter(s => !search || s.participant_id.toLowerCase().includes(search.toLowerCase()) || s.ut_session_id.startsWith(search.toLowerCase()));
 
 function replayLinks(s: SessionSummary) {
@@ -124,7 +128,7 @@ function replayLinks(s: SessionSummary) {
 }
 
 function syncBox() {
-  const storeCount = [...events.values()].filter(e => e.event !== 'ut_heartbeat').length;
+  const storeCount = [...events.values()].filter(e => e.event !== 'ut_heartbeat' && (config?.posthog_forward || e.event !== 'ut_task_verdict')).length;
   let ph = 'PostHog 조회 미설정';
   if (posthogSync?.enabled && posthogSync.ok) {
     const n = (posthogSync.sessions ?? []).reduce((a, s) => a + s.count, 0);
@@ -142,22 +146,51 @@ function statusBadge(s: SessionSummary) {
   const cls = s.status === 'completed' ? 'success' : s.status === 'active' ? 'info' : s.status === 'idle' ? 'warn' : 'fail';
   return `<span class="badge ${cls}"><span class="dot ${s.status}"></span>${STATUS[s.status]}</span>`;
 }
+const VCLS: Record<Verdict, string> = { success: 'success', false_success: 'fake', unaware_success: 'warn', failure: 'fail', in_progress: 'info', not_started: 'progress' };
+const CLAIM: Record<string, string> = { submitted: '완료 버튼', skipped: '건너뛰기', none: '응답 없음' };
+function verdictBadge(r: TaskResult) {
+  if (r.attempts === 0) return '<span class="badge progress">기록 없음</span>';
+  return `<span class="badge ${VCLS[r.verdict]}">${esc(VERDICT_LABEL[r.verdict])}</span>${r.recovered ? ' <span class="badge info">복귀 성공</span>' : ''}${r.wrong_targets.length ? ` <span class="badge warn" title="유사·잘못된 화면/대상 접근">잘못된 대상 ${r.wrong_targets.length}</span>` : ''}`;
+}
+function answerBadge(r: TaskResult) {
+  const a = r.answer_check;
+  if (a.status === 'not_required' || r.attempts === 0) return '';
+  return `<span class="badge ${a.status === 'correct' ? 'success' : a.status === 'partial' ? 'warn' : a.status === 'incorrect' ? 'fail' : 'progress'}" title="${esc(a.note)}">답변 ${esc(ANSWER_LABEL[a.status])}</span>`;
+}
+/** 참여자의 응답(주관)과 앱 상태로 확인한 성공(객관)을 나란히 보여 준다. */
 function resultBadge(r: TaskResult) {
-  if (r.outcome === 'not_started') return '<span class="badge progress">기록 없음</span>';
-  const g = r.goal_reached ? `<span class="badge success">성공 조건 충족${r.pre_satisfied ? '(시작 시)' : ''}</span>` : '<span class="badge fail">조건 미충족</span>';
-  const o = r.outcome === 'in_progress' ? '<span class="badge info">진행 중</span>' : r.outcome === 'skipped' ? '<span class="badge warn">건너뜀</span>' : '<span class="badge progress">완료 버튼</span>';
-  return `${g} ${o}`;
+  if (r.attempts === 0) return '<span class="badge progress">기록 없음</span>';
+  const actual = r.goal_met_at_claim || (r.outcome === 'in_progress' && r.goal_reached);
+  return `${verdictBadge(r)} <span class="badge ${actual ? 'success' : 'fail'}">실제 ${actual ? '성공' : '미충족'}${r.pre_satisfied ? '(시작 시)' : ''}</span> <span class="badge progress">응답 ${esc(r.outcome === 'in_progress' ? '전' : CLAIM[r.claim])}</span> ${answerBadge(r)}`;
+}
+/** 판정 근거: 이동 경로, 마지막 화면, 응답 시점 위치, 근거, 잘못된 대상, 답변 평가 */
+function evidenceBlock(r: TaskResult) {
+  if (r.attempts === 0) return '';
+  const path = r.path.map(p => p.label);
+  const compact: string[] = [];
+  for (const p of path) if (compact[compact.length - 1] !== p) compact.push(p);
+  const a = r.answer_check;
+  const li = (t: string) => `<li>${t}</li>`;
+  return `<div class="evidence"><ul>
+    ${li(`<b>판정</b> ${esc(r.verdict_label)} — ${esc(r.verdict_reasons.join(' / ') || '진행 중')}`)}
+    ${li(`<b>이동 경로</b> ${compact.length ? esc(compact.join(' → ')) : '기록 없음'}`)}
+    ${li(`<b>마지막 화면</b> ${esc(r.last_location ?? '—')}${r.claim_location_label ? ` · <b>응답 시점 화면</b> ${esc(r.claim_location_label)}` : ''}`)}
+    ${li(`<b>실제 성공 근거</b> ${r.evidence.length ? esc(r.evidence.join(' · ')) : '아직 근거가 기록되지 않았어요'}`)}
+    ${r.wrong_targets.length ? li(`<b>유사·잘못된 화면/대상</b> ${esc(r.wrong_targets.map(w => `${w.label} (${time(w.at)})`).join(' · '))}`) : ''}
+    ${r.claim !== 'none' || r.outcome === 'in_progress' ? li(`<b>참여자 응답</b> ${esc(CLAIM[r.claim])}${r.claimed_at ? ` (${time(r.claimed_at)})` : ''} · 응답 시점 성공 조건 ${r.goal_met_at_claim ? '충족' : '미충족'}`) : ''}
+    ${a.status !== 'not_required' ? li(`<b>답변 정확도(자동 판정·참고)</b> ${esc(ANSWER_LABEL[a.status])}${a.matched.length ? ` · 맞은 항목: ${esc(a.matched.join(', '))}` : ''}${a.missing.length && a.status !== 'correct' ? ` · 빠진 항목: ${esc(a.missing.join(', '))}` : ''}<br><span class="method">${esc(a.note)}</span>`) : ''}
+  </ul></div>`;
 }
 function sessionTable(list: SessionSummary[], live = false) {
   const head = live
     ? '<th>참여자</th><th>상태</th><th>현재 태스크</th><th>태스크 경과</th><th>진행률</th><th>현재 화면</th><th>마지막 활동</th><th>Replay</th>'
-    : '<th>참여자</th><th>시작</th><th>모드·기기</th><th>진행률</th><th>성공 조건</th><th>상태</th><th>Replay</th>';
+    : '<th>참여자</th><th>시작</th><th>모드·기기</th><th>진행률</th><th>실제 성공</th><th>오인 성공</th><th>상태</th><th>Replay</th>';
   const rows = list.map(s => {
     const prog = s.test_mode === 'free' ? '자유 사용' : `${s.tasks_done} / ${s.tasks_total}`;
     const pid = `<td><span class="person-icon">${esc(s.participant_id.slice(-2))}</span><strong>${esc(s.participant_id)}</strong></td>`;
     return live
-      ? `<tr class="participant-row" data-session="${esc(s.ut_session_id)}" tabindex="0">${pid}<td>${statusBadge(s)}</td><td>${esc(s.current_task_id ? taskTitle(s.current_task_id) : s.completed_at ? '종료' : s.started_at ? (s.test_mode === 'free' ? '자유 사용' : '평가·설문') : '동의 후 대기')}</td><td>${s.current_task_started_at ? dur(Date.now() - Date.parse(s.current_task_started_at)) : '—'}</td><td>${prog}</td><td>${esc(s.current_screen ?? '—')}</td><td>${ago(s.last_activity_at)}</td><td>${replayLinks(s)}</td></tr>`
-      : `<tr class="participant-row" data-session="${esc(s.ut_session_id)}" tabindex="0">${pid}<td>${dateTime(s.started_at ?? s.consent_at)}</td><td>${s.test_mode === 'free' ? '자유' : '태스크'} · ${s.device === 'mobile' ? '모바일' : '데스크톱'}</td><td>${prog}</td><td>${s.test_mode === 'free' ? '—' : `${s.goals_reached} / ${s.tasks_total}`}</td><td>${statusBadge(s)}</td><td>${replayLinks(s)}</td></tr>`;
+      ? `<tr class="participant-row" data-session="${esc(s.ut_session_id)}" tabindex="0">${pid}<td>${statusBadge(s)}</td><td>${esc(s.current_task_id ? taskTitle(s.current_task_id) : s.completed_at ? '종료' : s.started_at ? (s.test_mode === 'free' ? '자유 사용' : '평가·설문') : '동의 후 대기')}</td><td>${s.current_task_started_at ? dur(Date.now() - Date.parse(s.current_task_started_at)) : '—'}</td><td>${prog}</td><td>${esc((s.current_task_id ? s.tasks.find(x => x.task_id === s.current_task_id)?.last_location : null) ?? s.current_screen ?? '—')}</td><td>${ago(s.last_activity_at)}</td><td>${replayLinks(s)}</td></tr>`
+      : `<tr class="participant-row" data-session="${esc(s.ut_session_id)}" tabindex="0">${pid}<td>${dateTime(s.started_at ?? s.consent_at)}</td><td>${s.test_mode === 'free' ? '자유' : '태스크'} · ${s.device === 'mobile' ? '모바일' : '데스크톱'}</td><td>${prog}</td><td>${s.test_mode === 'free' ? '—' : `${s.verdicts.success} / ${s.tasks_total}`}</td><td>${s.test_mode === 'free' ? '—' : s.verdicts.false_success ? `<span class="badge fake">${s.verdicts.false_success}건</span>` : '0'}</td><td>${statusBadge(s)}</td><td>${replayLinks(s)}</td></tr>`;
   }).join('');
   return `<div class="table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows || empty('아직 수집된 참여 기록이 없어요.', 8)}</tbody></table></div>`;
 }
@@ -190,6 +223,10 @@ function labelOf(e: StoredEvent) {
     case 'ut_state_reset': return `${t}시작 상태 ${p.forced ? '강제 복구' : '확인'}`;
     case 'ut_task_feedback': return `${t}난이도 ${p.difficulty ?? '—'} · 응답 제출`;
     case 'ut_app_event': return `${t}앱 · ${p.name ?? ''}`;
+    case 'ut_location': return `${t}위치 · ${p.label ?? p.key ?? ''}`;
+    case 'ut_wrong_target': return `${t}유사·잘못된 대상 · ${p.label ?? p.kind ?? ''}`;
+    case 'ut_task_check': return `${t}응답 시점 확인 · 성공 조건 ${p.goal_met ? '충족' : '미충족'}`;
+    case 'ut_task_verdict': return `${t}판정 · ${VERDICT_LABEL[(p.verdict as Verdict) ?? 'failure'] ?? p.verdict}`;
     case 'ut_consent_given': return '참여 동의';
     case 'ut_started': return '테스트 시작';
     case 'ut_survey_submitted': return '사후 설문 제출';
@@ -209,25 +246,26 @@ function overviewPage(list: SessionSummary[]) {
   return `${header('UT OVERVIEW', '테스트 현황', '참여자의 여정을 한눈에 살펴보세요.')}
   <div class="metrics">${metric('전체 참여자', `${ov.participants}명`, `${ov.sessions}개 세션`, '♙')}${metric('테스트 완료율', pct(ov.completion_rate), `${ov.completed}명 완료 / ${ov.started}명 시작`, '✓')}${metric('평균 태스크 성공률', ov.tasks.some(t => t.started) ? pct(ov.tasks.filter(t => t.started).reduce((a, t) => a + (t.success_rate ?? 0), 0) / ov.tasks.filter(t => t.started).length) : '—', '앱 상태로 판정한 실제 성공', '↗')}${metric('평균 난이도', ov.difficulty_avg === null ? '—' : `${ov.difficulty_avg} / 5`, '5 = 매우 쉬움', '☆')}</div>
   <div class="grid"><section class="panel funnel-panel"><div class="panel-head"><div><span class="overline">PARTICIPANT JOURNEY</span><h2>태스크별 실제 성공률</h2><p>성공 조건 충족 / 태스크를 시작한 세션</p></div><span class="chip">태스크 모드 기준</span></div>${funnel(ov.tasks)}<div class="panel-foot">항목을 선택하면 자세한 지표를 볼 수 있어요 <span>↗</span></div></section>
-  <section class="panel insights"><div class="panel-head"><div><span class="overline">RESEARCH NOTES</span><h2>완료 버튼 ≠ 실제 성공</h2><p>참여자가 완료를 눌렀지만 성공 조건을 충족하지 못한 경우</p></div></div>${ov.tasks.filter(t => t.submitted_without_goal).map(t => `<div class="insight"><span class="insight-icon purple">!</span><div><strong>${t.task_id} ${esc(t.title)}</strong><p>${t.submitted_without_goal}명이 완료를 눌렀지만 조건을 충족하지 않았어요.</p></div></div>`).join('') || '<p class="method">해당하는 기록이 없어요.</p>'}<div class="insight"><span class="insight-icon blue">◷</span><div><strong>중앙 수행 시간이 가장 긴 태스크</strong><p>${ended.length ? (() => { const t = [...ended].sort((a, b) => b.median_ms! - a.median_ms!)[0]; return `${t.task_id} ${esc(t.title)} · ${dur(t.median_ms)}`; })() : '아직 기록이 없어요.'}</p></div></div><button class="text-link" data-page="reviews">피드백 살펴보기 <span>→</span></button></section></div>
-  <section class="panel recent"><div class="panel-head"><div><span class="overline">TASK METRICS</span><h2>태스크별 지표</h2><p>시간은 시작부터 완료·건너뛰기까지</p></div></div><div class="table-scroll"><table><thead><tr><th>태스크</th><th>시작</th><th>실제 성공</th><th>완료 버튼</th><th>건너뜀</th><th>평균 시간</th><th>중앙 시간</th><th>난이도</th><th>도움 요청</th><th>반복 클릭</th><th>이탈</th><th>강제 복구</th></tr></thead><tbody>${ov.tasks.map(t => `<tr class="participant-row" data-page="${t.task_id}"><td><strong>${t.task_id}</strong> ${esc(t.title)}</td><td>${t.started}</td><td>${t.goal_reached} (${pct(t.success_rate)})</td><td>${t.submitted}</td><td>${t.skipped}</td><td>${dur(t.avg_ms)}</td><td>${dur(t.median_ms)}</td><td>${t.avg_difficulty ?? '—'}</td><td>${t.hints}</td><td>${t.rage_clicks}</td><td>${t.dropped_here}</td><td>${t.forced_resets}</td></tr>`).join('')}</tbody></table></div></section>
+  <section class="panel insights"><div class="panel-head"><div><span class="overline">RESEARCH NOTES</span><h2>오인 성공 (완료 버튼 ≠ 실제 성공)</h2><p>완료로 응답했지만 성공 조건은 충족하지 못한 경우, 성공했는데 완료로 응답하지 않은 경우</p></div></div>${ov.tasks.filter(t => t.verdicts.false_success || t.verdicts.unaware_success).map(t => `<div class="insight"><span class="insight-icon purple">!</span><div><strong>${t.task_id} ${esc(t.title)}</strong><p>오인 성공 ${t.verdicts.false_success}명 · 성공 미인지 ${t.verdicts.unaware_success}명 (끝낸 ${t.verdicts.success + t.verdicts.false_success + t.verdicts.unaware_success + t.verdicts.failure}명 중)</p></div></div>`).join('') || '<p class="method">해당하는 기록이 없어요.</p>'}<div class="insight"><span class="insight-icon blue">◷</span><div><strong>중앙 수행 시간이 가장 긴 태스크</strong><p>${ended.length ? (() => { const t = [...ended].sort((a, b) => b.median_ms! - a.median_ms!)[0]; return `${t.task_id} ${esc(t.title)} · ${dur(t.median_ms)}`; })() : '아직 기록이 없어요.'}</p></div></div><button class="text-link" data-page="reviews">피드백 살펴보기 <span>→</span></button></section></div>
+  <section class="panel recent"><div class="panel-head"><div><span class="overline">TASK METRICS</span><h2>태스크별 지표</h2><p>시간은 시작부터 완료·건너뛰기까지</p></div></div><div class="table-scroll"><table><thead><tr><th>태스크</th><th>시작</th><th>실제 성공</th><th>정상 성공</th><th>오인 성공</th><th>성공 미인지</th><th>실패</th><th>복귀 성공</th><th>건너뜀</th><th>평균 시간</th><th>중앙 시간</th><th>난이도</th><th>도움 요청</th><th>반복 클릭</th><th>이탈</th><th>강제 복구</th></tr></thead><tbody>${ov.tasks.map(t => `<tr class="participant-row" data-page="${t.task_id}"><td><strong>${t.task_id}</strong> ${esc(t.title)}</td><td>${t.started}</td><td>${t.goal_reached} (${pct(t.success_rate)})</td><td>${t.verdicts.success}</td><td>${t.verdicts.false_success ? `<span class="badge fake">${t.verdicts.false_success}</span>` : 0}</td><td>${t.verdicts.unaware_success}</td><td>${t.verdicts.failure}</td><td>${t.recovered}</td><td>${t.skipped}</td><td>${dur(t.avg_ms)}</td><td>${dur(t.median_ms)}</td><td>${t.avg_difficulty ?? '—'}</td><td>${t.hints}</td><td>${t.rage_clicks}</td><td>${t.dropped_here}</td><td>${t.forced_resets}</td></tr>`).join('')}</tbody></table></div></section>
   <section class="panel recent"><div class="panel-head"><div><span class="overline">RECENT ACTIVITY</span><h2>최근 참여자</h2><p>참여자를 선택해 세부 기록을 확인해요.</p></div><button class="text-link" data-page="participants">전체 보기 →</button></div>${sessionTable(list.slice(0, 5))}</section>`;
 }
 
 function participantsPage(list: SessionSummary[]) {
-  return `${header('PARTICIPANTS', '참여자', '참여자별 진행 상태와 태스크 결과를 확인해요.')}<section class="panel list-panel"><div class="panel-head"><div><h2>참여자 목록 <span class="count">${list.length}</span></h2><p>행을 선택하면 참여자별 기록이 열려요.</p></div><input id="search" class="search" placeholder="⌕  참여자 ID 검색" value="${esc(search)}"></div>${sessionTable(list)}</section>`;
+  return `${header('PARTICIPANTS', '참여자', '참여자별 진행 상태와 태스크 결과를 확인해요.')}<section class="panel list-panel"><div class="panel-head"><div><h2>참여자 목록 <span class="count">${list.length}</span></h2><p>행을 선택하면 참여자별 기록이 열려요.</p></div><label class="method" style="margin-left:auto"><input id="false-only" type="checkbox" ${falseOnly ? 'checked' : ''}> 오인 성공이 있는 참여자만</label><input id="search" class="search" placeholder="⌕  참여자 ID 검색" value="${esc(search)}"></div>${sessionTable(list)}</section>`;
 }
 
 function taskPage(list: SessionSummary[], def: TaskDef) {
   const st = overview(list).tasks.find(t => t.task_id === def.id)!;
-  const rows = list.map(s => ({ s, r: s.tasks.find(t => t.task_id === def.id)! })).filter(x => x.r.attempts > 0);
+  const rows = list.map(s => ({ s, r: s.tasks.find(t => t.task_id === def.id)! })).filter(x => x.r.attempts > 0)
+    .filter(x => verdictFilter === 'all' || (verdictFilter === 'recovered' ? x.r.recovered : x.r.verdict === verdictFilter));
   const m = def.meta;
   return `${header('TASK ANALYSIS', `${def.id} ${def.title}`, `v${def.version} · ${def.required ? '필수' : '선택'} 태스크`)}
   <div class="question-box"><span>?</span><div><small>참여자에게 보인 태스크</small><strong>${esc(def.prompt)}</strong></div></div>
-  <div class="metrics">${metric('실제 성공률', pct(st.success_rate), `${st.goal_reached}명 충족 / ${st.started}명 시작`, '↗')}${metric('완료 버튼', `${st.submitted}명`, `그중 조건 미충족 ${st.submitted_without_goal}명`, '✓')}${metric('중앙 수행 시간', dur(st.median_ms), `평균 ${dur(st.avg_ms)}`, '◷')}${metric('평균 난이도', st.avg_difficulty === null ? '—' : `${st.avg_difficulty} / 5`, `건너뜀 ${st.skipped} · 도움 ${st.hints} · 이탈 ${st.dropped_here}`, '☆')}</div>
+  <div class="metrics">${metric('실제 성공률', pct(st.success_rate), `${st.goal_reached}명 충족 / ${st.started}명 시작`, '↗')}${metric('정상 성공', `${st.verdicts.success}명`, `복귀 성공 ${st.recovered}명 포함`, '✓')}${metric('오인 성공', `${st.verdicts.false_success}명`, `끝낸 참여자 중 ${pct(st.false_success_rate)}`, '!')}${metric('성공 미인지', `${st.verdicts.unaware_success}명`, `실패 ${st.verdicts.failure}명`, '?')}${metric('중앙 수행 시간', dur(st.median_ms), `평균 ${dur(st.avg_ms)}`, '◷')}${metric('평균 난이도', st.avg_difficulty === null ? '—' : `${st.avg_difficulty} / 5`, `건너뜀 ${st.skipped} · 도움 ${st.hints} · 이탈 ${st.dropped_here}`, '☆')}</div>
   <div class="grid detail-grid"><section class="panel"><div class="panel-head"><div><span class="overline">FIRST CLICK · PATH</span><h2>최초 클릭과 탐색 경로</h2><p>태스크 시작 후 첫 클릭, 화면 이동 순서(앞 5개)</p></div></div><h3 class="method" style="margin-top:0">최초 클릭</h3><ul class="mini-list">${st.first_clicks.map(f => `<li><span>${esc(f.label)}</span><b>${f.count}명</b></li>`).join('') || '<li>기록 없음</li>'}</ul><h3 class="method">탐색 경로</h3><ul class="mini-list">${st.top_paths.map(p => `<li><span>${esc(p.path)}</span><b>${p.count}명</b></li>`).join('') || '<li>기록 없음</li>'}</ul><p class="method">반복 클릭 ${st.rage_clicks}회 · 강제 복구 ${st.forced_resets}회</p></section>
-  <section class="panel"><div class="panel-head"><div><span class="overline">INTERNAL</span><h2>검증 기준 (팀 내부용)</h2><p>참여자에게 보이지 않아요.</p></div></div>${m ? `<div class="meta-box"><b>검증 목적</b> ${esc(m.purpose)}<br><b>시작 상태</b> ${esc(m.startStateDetail)}<br><b>실제 성공 조건</b> ${esc(m.successCriteria)}<br><b>이해 평가 기준</b> ${esc(m.answerCriteria)}<br><b>측정 항목</b> ${esc(m.metrics.join(', '))}${m.mismatches.length ? `<br><b>구현과의 불일치</b><ul>${m.mismatches.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : '<p class="method">메타데이터가 없어요.</p>'}</section></div>
-  <section class="panel recent"><div class="panel-head"><div><span class="overline">RESPONSES</span><h2>참여자별 결과와 응답</h2><p>${esc(def.followUp.question)}</p></div></div><div class="answers">${rows.map(({ s, r }) => `<article class="answer"><div><strong>${esc(s.participant_id)}</strong>${resultBadge(r)}<span>${dur(r.duration_ms)} · 난이도 ${r.difficulty ?? '—'} · 클릭 ${r.clicks}${r.forced_resets ? ` · 강제 복구 ${r.forced_resets}` : ''}</span><button class="text-link" data-session="${esc(s.ut_session_id)}" style="margin-left:auto">상세 →</button></div><p>${r.answer ? esc(r.answer) : '<span class="method">서술형 응답 없음</span>'}</p></article>`).join('') || empty('이 태스크를 시작한 참여자가 아직 없어요.')}</div></section>`;
+  <section class="panel"><div class="panel-head"><div><span class="overline">INTERNAL</span><h2>검증 기준 (팀 내부용)</h2><p>참여자에게 보이지 않아요.</p></div></div>${m ? `<div class="meta-box"><b>검증 목적</b> ${esc(m.purpose)}<br><b>시작 상태</b> ${esc(m.startStateDetail)}<br><b>실제 성공 조건</b> ${esc(m.successCriteria)}<br><b>오인하기 쉬운 유사·잘못된 대상</b> ${esc(m.wrongTargets.join(' / '))}<br><b>이해 평가 기준</b> ${esc(m.answerCriteria)}<br><b>측정 항목</b> ${esc(m.metrics.join(', '))}${m.mismatches.length ? `<br><b>구현과의 불일치</b><ul>${m.mismatches.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : '<p class="method">메타데이터가 없어요.</p>'}</section></div>
+  <section class="panel recent"><div class="panel-head"><div><span class="overline">RESPONSES</span><h2>참여자별 결과와 응답</h2><p>${esc(def.followUp.question)}</p></div><select id="verdict-filter" class="select-wrap" aria-label="판정 필터">${[['all', '모든 판정'], ['success', '정상 성공'], ['false_success', '오인 성공'], ['unaware_success', '성공 미인지'], ['failure', '실패'], ['recovered', '복귀 성공']].map(([v, l]) => `<option value="${v}" ${verdictFilter === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="answers">${rows.map(({ s, r }) => `<article class="answer"><div><strong>${esc(s.participant_id)}</strong>${resultBadge(r)}<span>${dur(r.duration_ms)} · 난이도 ${r.difficulty ?? '—'} · 클릭 ${r.clicks}${r.forced_resets ? ` · 강제 복구 ${r.forced_resets}` : ''}</span><button class="text-link" data-session="${esc(s.ut_session_id)}" style="margin-left:auto">상세 →</button></div><p>${r.answer ? esc(r.answer) : '<span class="method">서술형 응답 없음</span>'}</p>${evidenceBlock(r)}</article>`).join('') || empty('이 태스크를 시작한 참여자가 아직 없어요.')}</div></section>`;
 }
 
 function reviewsPage(list: SessionSummary[]) {
@@ -251,27 +289,38 @@ function drawer(sid: string) {
   const ph = posthogSync?.sessions?.find(x => x.ut_session_id === sid);
   const prevScroll = document.querySelector('.drawer')?.scrollTop ?? 0;
   $('#modal').innerHTML = `<div class="modal-backdrop" data-close></div><section class="drawer" role="dialog" aria-modal="true" aria-label="참여자 상세"><div class="drawer-head"><div><span class="overline">PARTICIPANT DETAIL</span><h2>${esc(s.participant_id)}</h2><p>${statusBadge(s)} · ${s.test_mode === 'free' ? '자유 사용' : '태스크'} · ${s.device === 'mobile' ? '모바일' : '데스크톱'} · 빌드 ${esc(s.build_version)}<br>세션 ${esc(s.ut_session_id)}<br>동의 ${dateTime(s.consent_at)} · 마지막 활동 ${ago(s.last_activity_at)}</p></div><button data-close aria-label="닫기">×</button></div>
-  <div class="drawer-metrics"><div><small>진행</small><strong>${s.tasks_done} / ${s.tasks_total}</strong></div><div><small>실제 성공</small><strong>${s.goals_reached}</strong></div><div><small>기록 수</small><strong>${s.event_count}${ph ? ` <small>PostHog ${ph.count}</small>` : ''}</strong></div></div>
+  <div class="drawer-metrics"><div><small>진행</small><strong>${s.tasks_done} / ${s.tasks_total}</strong></div><div><small>정상 성공</small><strong>${s.verdicts.success}</strong></div><div><small>오인 성공</small><strong>${s.verdicts.false_success}</strong></div><div><small>기록 수</small><strong>${s.event_count}${ph ? ` <small>PostHog ${ph.count}</small>` : ''}</strong></div></div>
   <p>${replayLinks(s)}</p>
-  ${s.test_mode !== 'free' ? `<h3>태스크 결과</h3><div class="timeline">${s.tasks.map(r => `<div><span class="timeline-dot ${r.goal_reached ? 'done' : ''}">${r.goal_reached ? '✓' : '·'}</span><span>${r.task_id} ${esc(tasks.find(t => t.id === r.task_id)?.title)}</span><small>${resultBadge(r)}</small><span class="t-detail">${r.attempts ? `${dur(r.duration_ms)} · 난이도 ${r.difficulty ?? '—'} · 클릭 ${r.clicks} · 반복 ${r.rage_clicks} · 도움 ${r.hints}${r.forced_resets ? ` · 강제 복구 ${r.forced_resets}` : ''}${r.first_click ? `\n첫 클릭: ${esc(r.first_click)}` : ''}${r.screens.length ? `\n경로: ${esc(r.screens.join(' → '))}` : ''}${r.answer ? `\n응답: ${esc(r.answer)}` : ''}` : ''}</span></div>`).join('')}</div>` : ''}
+  ${s.test_mode !== 'free' ? `<h3>태스크 결과</h3><div class="timeline">${s.tasks.map(r => `<div><span class="timeline-dot ${r.verdict === 'success' ? 'done' : r.verdict === 'false_success' ? 'fake' : ''}">${r.verdict === 'success' ? '✓' : r.verdict === 'false_success' ? '!' : '·'}</span><span>${r.task_id} ${esc(tasks.find(t => t.id === r.task_id)?.title)}</span><small>${resultBadge(r)}</small><span class="t-detail">${r.attempts ? `${dur(r.duration_ms)} · 난이도 ${r.difficulty ?? '—'} · 클릭 ${r.clicks} · 반복 ${r.rage_clicks} · 도움 ${r.hints}${r.forced_resets ? ` · 강제 복구 ${r.forced_resets}` : ''}${r.first_click ? `\n첫 클릭: ${esc(r.first_click)}` : ''}${r.screens.length ? `\n경로: ${esc(r.screens.join(' → '))}` : ''}${r.answer ? `\n응답: ${esc(r.answer)}` : ''}` : ''}</span>${r.attempts ? `<div class="t-evidence">${evidenceBlock(r)}</div>` : ''}</div>`).join('')}</div>` : ''}
   <h3>사후 설문</h3>${s.survey ? `<div class="drawer-review">${survey.map(q => `<b>${esc(q.question)}</b><br>${esc((s.survey as Record<string, unknown>)[q.id] ?? '—')}`).join('<br>')}</div>` : '<p class="drawer-review">아직 제출하지 않았어요.</p>'}
   <h3>최근 행동</h3><ul class="mini-list">${s.recent.map(r => `<li><span>${esc(r.label)}</span><span>${time(r.at)}</span></li>`).join('')}</ul>
-  <p class="method">실제 성공은 앱에 저장된 상태로 판정했고, 완료 버튼은 참여자 자가 보고예요. 내용 이해는 서술형 응답으로 따로 평가해요.</p></section>`;
+  <p class="method">실제 성공은 앱에 저장된 상태·대상·행동으로 판정했고, 완료 버튼은 참여자 자가 보고예요. 정상 성공 / 오인 성공(완료로 응답했지만 미충족) / 성공 미인지(충족했지만 완료로 응답하지 않음) / 실패로 구분하고, 내용 이해는 서술형 응답으로 따로 평가해요.</p></section>`;
   $('#modal').hidden = false;
   const d = document.querySelector('.drawer'); if (d) d.scrollTop = prevScroll;
 }
 
 // ---------- CSV ----------
 function exportCsv(list: SessionSummary[]) {
-  const head = ['participant_id', 'ut_session_id', 'test_mode', 'device', 'status', 'consent_at', 'completed_at', 'task_id', 'task_version', 'started_at', 'outcome', 'goal_reached', 'pre_satisfied', 'self_reported_done', 'duration_s', 'difficulty', 'hints', 'forced_resets', 'clicks', 'rage_clicks', 'first_click', 'path', 'answer', ...survey.map(q => `survey_${q.id}`), 'replay'];
+  const head = ['participant_id', 'ut_session_id', 'test_mode', 'device', 'status', 'consent_at', 'completed_at', 'task_id', 'task_version', 'started_at', 'outcome',
+    'verdict', 'verdict_label', 'recovered', 'claim', 'claimed_at', 'goal_reached', 'goal_met_at_claim', 'pre_satisfied', 'self_reported_done', 'wrong_targets', 'last_location', 'claim_location', 'path', 'evidence', 'verdict_reasons',
+    'answer_status', 'answer_matched', 'answer_missing', 'duration_s', 'difficulty', 'hints', 'forced_resets', 'clicks', 'rage_clicks', 'first_click', 'answer', ...survey.map(q => `survey_${q.id}`), 'replay'];
   const rows: unknown[][] = [];
   for (const s of list) {
     const rep = config?.posthog_project_id ? s.posthog_session_ids.map(id => `${config!.posthog_ui_host}/project/${config!.posthog_project_id}/replay/${id}`).join(' ') : '';
     const surveyCols = survey.map(q => (s.survey as Record<string, unknown> | null)?.[q.id] ?? '');
-    const ts = s.test_mode === 'free' ? [null] : s.tasks;
-    for (const r of ts) rows.push(r ? [s.participant_id, s.ut_session_id, s.test_mode, s.device, s.status, s.consent_at, s.completed_at, r.task_id, r.task_version, r.started_at, r.outcome, r.goal_reached, r.pre_satisfied, r.self_reported_done, r.duration_ms === null ? '' : Math.round(r.duration_ms / 1000), r.difficulty ?? '', r.hints, r.forced_resets, r.clicks, r.rage_clicks, r.first_click ?? '', r.screens.join(' > '), r.answer ?? '', ...surveyCols, rep] : [s.participant_id, s.ut_session_id, s.test_mode, s.device, s.status, s.consent_at, s.completed_at, '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ...surveyCols, rep]);
+    const base = [s.participant_id, s.ut_session_id, s.test_mode, s.device, s.status, s.consent_at, s.completed_at];
+    if (s.test_mode === 'free') { rows.push([...base, ...Array(head.length - base.length - survey.length - 1).fill(''), ...surveyCols, rep]); continue; }
+    for (const r of s.tasks) {
+      const compact: string[] = [];
+      for (const p of r.path) if (compact[compact.length - 1] !== p.label) compact.push(p.label);
+      rows.push([...base, r.task_id, r.task_version, r.started_at, r.outcome,
+        r.verdict, r.verdict_label, r.recovered, r.claim, r.claimed_at, r.goal_reached, r.goal_met_at_claim, r.pre_satisfied, r.self_reported_done,
+        r.wrong_targets.map(w => w.kind).join(' | '), r.last_location ?? '', r.claim_location_label ?? '', compact.join(' > '), r.evidence.join(' | '), r.verdict_reasons.join(' | '),
+        r.attempts ? r.answer_check.status : '', r.answer_check.matched.join(' | '), r.answer_check.missing.join(' | '),
+        r.duration_ms === null ? '' : Math.round(r.duration_ms / 1000), r.difficulty ?? '', r.hints, r.forced_resets, r.clicks, r.rage_clicks, r.first_click ?? '', r.answer ?? '', ...surveyCols, rep]);
+    }
   }
-  const csv = '﻿' + [head, ...rows].map(row => row.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const csv = '\uFEFF' + [head, ...rows].map(row => row.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = `plotto-ut-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -296,6 +345,8 @@ function render(tick = false) {
   window.scrollTo(0, scroll);
   const dev = document.querySelector<HTMLSelectElement>('#device'); if (dev) dev.onchange = e => { device = (e.target as HTMLSelectElement).value; render(); };
   const fromEl = document.querySelector<HTMLInputElement>('#from'); if (fromEl) fromEl.onchange = e => { from = (e.target as HTMLInputElement).value || from; events.clear(); cursor = null; void poll(); void checkPosthog(); };
+  const vf = document.querySelector<HTMLSelectElement>('#verdict-filter'); if (vf) vf.onchange = e => { verdictFilter = (e.target as HTMLSelectElement).value; render(); };
+  const fo = document.querySelector<HTMLInputElement>('#false-only'); if (fo) fo.onchange = e => { falseOnly = (e.target as HTMLInputElement).checked; render(); };
   const s = document.querySelector<HTMLInputElement>('#search');
   if (s) { s.oninput = e => { search = (e.target as HTMLInputElement).value; render(); }; if (focus === 'search') { s.focus(); if (sel !== null) s.setSelectionRange(sel, sel); } }
   const ex = document.querySelector<HTMLButtonElement>('#export'); if (ex) ex.onclick = () => exportCsv(list);
@@ -307,7 +358,7 @@ function render(tick = false) {
 document.addEventListener('click', e => {
   const t = e.target as Element;
   const nav = t.closest<HTMLElement>('[data-page]');
-  if (nav && !t.closest('[data-session]')) { page = nav.dataset.page!; search = ''; render(); window.scrollTo(0, 0); return; }
+  if (nav && !t.closest('[data-session]')) { page = nav.dataset.page!; search = ''; verdictFilter = 'all'; render(); window.scrollTo(0, 0); return; }
   const row = t.closest<HTMLElement>('[data-session]');
   if (row && !t.closest('a')) { openSession = row.dataset.session!; drawer(openSession); }
   if (t.closest('[data-close]')) { $('#modal').hidden = true; openSession = null; }

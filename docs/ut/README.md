@@ -9,7 +9,7 @@
 참여자 브라우저 (plotto-ut 도메인, VITE_UT_MODE=1)
  ├─ 셸(index.html) ── UT 패널(src/ut/UtHost.tsx): 동의 · 태스크 · 평가 · 설문
  │    ├─ 앱 화면(iframe, 기존 UI 그대로): 클릭 · 화면 이동 · 저장 상태를 셸이 읽음
- │    ├─ 성공 조건 판정(src/ut/goals.ts): 앱이 저장한 상태 + 화면 신호로만 판정
+ │    ├─ 성공 조건 판정(src/ut/criteria.ts): 앱이 저장한 상태 + 화면 신호로만 판정
  │    └─ 이벤트 1건 = event_id 1개 ─┬─▶ PostHog (행동 분석 · Session Replay)
  │                                  └─▶ 대기열(localStorage) ─▶ POST /api/ut/events ─▶ UT 저장소(Supabase)
  │                                        실패 시 지수 백오프 재전송, 서버는 event_id 로 중복 무시
@@ -31,7 +31,7 @@
 | | `shared/ut/taskMeta.ts` | 팀 내부용: 검증 목적·성공 조건·이해 평가 기준·측정 항목·불일치. **참여자 번들에 포함되지 않음**(관리자 API로만 전달) |
 | | `shared/ut/events.ts` | 이벤트 이름·공통 속성·서버 검증·개인정보 마스킹 |
 | | `shared/ut/aggregate.ts` | 원장 → 참여자 상태·태스크 결과·전체 지표 |
-| 참여자 화면 | `src/ut/*` | UT 패널(UtHost), 이벤트 전송(tracker), 진행 상태(store), 앱 상태 읽기(appState), 성공 판정(goals), 시작 상태 복구(startState), 화면 신호(mark), 스타일(ut.css: 기존 패널 스타일 재사용) |
+| 참여자 화면 | `src/ut/*` | UT 패널(UtHost), 이벤트 전송(tracker), 진행 상태(store), 앱 상태 읽기(appState), 성공 판정(criteria), 시작 상태 복구(startState), 화면 신호(mark), 스타일(ut.css: 기존 패널 스타일 재사용) |
 | | `src/shell.tsx` | UT 빌드에서만 UT 패널을 지연 로드 |
 | | `src/posthog.ts` | Wizard 연동 정리(iframe 초기화 제거, 앱 이벤트 → 셸 전달) |
 | | `src/demo/SessionSuggestion.tsx`, `src/modules/briefing/DocFlow.tsx`, `src/modules/classification/App.tsx` | Wizard 가 로컬에 넣은 이벤트 호출을 그대로 옮김 |
@@ -157,3 +157,22 @@ npm run ut:dev       # http://localhost:4180/?k=local-key , /admin (비밀번호
 - Session Replay 에서 iframe 안 앱 화면이 녹화되는지, 입력란이 가려지는지.
 - Vercel 함수(`api/*.ts`, ESM)의 빌드·실행.
 - 실제 iPhone/Android 에서 패널이 하단 메뉴를 가리지 않는지.
+
+
+## 오인 성공(False Success) 판정
+
+참여자의 완료 응답(주관)과 앱 상태 기반 성공 조건(실제)을 분리해 기록합니다. 참여자에게는 정답·판정이 노출되지 않습니다.
+
+| 판정 | 조건 |
+|---|---|
+| 성공(success) | 응답 시점에 성공 조건 충족 + 완료로 응답 |
+| 오인 성공(false_success) | 완료로 응답했지만 조건 미충족(유사 화면·잘못된 대상, 조건을 충족했다가 벗어난 경우 포함) |
+| 성공 미인지(unaware_success) | 조건은 충족했지만 건너뛰기/미완료로 응답 |
+| 실패(failure) | 조건 미충족 + 완료 응답 없음 |
+| 복귀(recovered) | 잘못된 화면·대상 접근 후 정답 경로로 돌아와 성공 |
+
+- 판정은 서버에서 이벤트 수집 시 `ut_task_verdict`(결정적 UUID, 중복 없음)로 파생되어 원장에 저장되고, `POSTHOG_PROJECT_KEY`/`VITE_POSTHOG_KEY` 설정 시 PostHog로 같은 `ut_event_id`로 전달됩니다. 클라이언트가 보낸 서버 전용 이벤트는 거부됩니다.
+- 추가 이벤트: `ut_location`(화면 이동), `ut_wrong_target`(유사·잘못된 대상 접근), `ut_task_check`(응답 시점 성공 조건 재확인), `ut_task_verdict`.
+- 서술형 답변은 화면 접근 여부(성공 조건)와 답변 정확도(`answer_status`: correct/partial/incorrect/empty)를 별도로 기록하며, 정답 키워드는 서버에만 있습니다.
+- 백오피스: 판정 배지, 이동 경로, 마지막 화면, 응답 시점 화면, 근거(evidence/reasons), 필터. CSV에 verdict, recovered, claim, wrong_targets, path, evidence, answer_* 등이 포함됩니다.
+- 태스크별 성공 조건: `shared/ut/taskMeta.ts`의 successCriteria 참고(T01 마케팅 공모전 홈+마케팅 프로젝트 선택, T02 수정 의견 ≥1 검토, T03 정리 완료+다음 업무 확인, T04 유진·태훈 모두 공유, T05 시장 현황 AI 대화, T06 공동세션 제안 도달+제안 시트 확인, T07 시간·참여자·세션 방 확인, T08 브리핑 확인+세션 종료).
