@@ -103,7 +103,16 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const task: UtTask | null = ut.mode === 'task' && (ut.phase === 'task' || ut.phase === 'feedback') ? UT_TASKS[ut.taskIndex] ?? null : null;
   const run: TaskRun | undefined = task ? ut.runs[task.id] : undefined;
   const currentTaskId = () => { const s = utRef.current; return s.mode === 'task' && (s.phase === 'task' || s.phase === 'feedback') ? UT_TASKS[s.taskIndex]?.id ?? null : null; };
-  const navigate = useCallback((src: string) => { if (frame.current) frame.current.src = src; }, [frame]);
+  /** 앱 iframe 을 다시 연다(셸·UT 패널·녹화·세션은 그대로). 깜빡임을 줄이려고 잠깐 흐리게 했다가 로드되면 복귀한다. */
+  const navigate = useCallback((src: string) => {
+    const f = frame.current; if (!f) return;
+    f.style.transition = 'opacity .18s'; f.style.opacity = '0.0';
+    const show = () => { f.style.opacity = '1'; };
+    f.addEventListener('load', show, { once: true }); window.setTimeout(show, 3500);
+    f.src = src;
+  }, [frame]);
+  /** 앱(mobile.html)이 이미 열려 있는지 */
+  const appOpen = () => { try { return !!frame.current?.contentWindow?.location.pathname.includes('mobile.html'); } catch { return false; } };
 
   const setDraft = (d: Draft) => {
     setDraftState(d);
@@ -168,16 +177,18 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     const t = UT_TASKS[index];
     if (!t) return;
     const attemptNo = (utRef.current.attempts[t.id] ?? 0) + 1;
-    const res = applyStartState(t.startState);
+    const inApp = appOpen();
+    const startScreen = (() => { try { return frame.current?.contentWindow?.location.search ?? ''; } catch { return ''; } })();
+    const res = applyStartState(t.startState, inApp && !retry);
     const at = new Date().toISOString();
     const base = snapshot();
     const fresh: TaskRun = { status: 'active', attemptNo, isRetry: retry, startedAt: at, hints: 0, base, locs: [], marks: [], wrongKinds: [], partsMet: [] };
     update(s => ({ ...s, phase: 'task', taskIndex: index, attempts: { ...s.attempts, [t.id]: attemptNo }, runs: { ...s.runs, [t.id]: fresh } }));
-    emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required, is_retry: retry, attempt_no: attemptNo }, t.id);
+    emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required, is_retry: retry, attempt_no: attemptNo, app_reopened: !!res.navigate, start_screen: startScreen.slice(0, 60) }, t.id);
     if (res.forced || res.changes.length || retry) emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate, reason: retry ? 'retry' : 'task_start' }, t.id);
     if (res.navigate) navigate(res.navigate);
     locRef.current = null;
-    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(''); setOpen(true); setPrevOpen(false);
+    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(res.forced ? '이 태스크를 시작할 수 있도록 앱 상태를 맞췄어요. 화면이 잠시 새로 열려요.' : ''); setOpen(true); setPrevOpen(false);
     if (t.id === 'T04') stage('condition', true, { note: '시나리오상 조건(앱의 자동 감지가 아님)' });
     // 시작 시 이미 충족된 부분 조건이 있으면 그 사실을 따로 남긴다(시작 상태 복구가 정확하면 없어야 한다)
     setTimeout(() => {

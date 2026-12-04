@@ -34,7 +34,11 @@ function matches(w: Want, s: AppSnapshot): string[] {
   return diff;
 }
 
-export function applyStartState(id: StartStateId): StartResult {
+/**
+ * @param inApp 앱(mobile.html)이 이미 열려 있는지. 열려 있고 상태를 바꿀 필요가 없으면 화면을 다시 불러오지 않는다(태스크 간 연속성).
+ *        앱은 상태를 메모리에도 들고 있으므로 저장값을 실제로 바꿨을 때만(forced) 앱을 다시 연다.
+ */
+export function applyStartState(id: StartStateId, inApp = false): StartResult {
   const before = snapshot();
   if (id === 'fresh_install') {
     const had = before.onboarded || before.reviewedCount > 0 || before.sharedWith.length > 0 || before.sessionProposed || !!before.sessionTime;
@@ -55,8 +59,9 @@ export function applyStartState(id: StartStateId): StartResult {
     if (want.session === 'finished') writeSessionFinished();
     changes.push(...diff.map(d => `${d} → 시작 상태로 복구`));
   }
-  // 앱은 상태를 메모리에도 들고 있으므로 매번 홈을 다시 열어 모든 참여자가 같은 화면에서 시작한다.
-  return { forced: changes.length > 0, changes, navigate: HOME_URL };
+  // 저장값을 바꾼 경우에만(앱이 메모리 상태를 들고 있어 다시 읽어야 함) 홈을 다시 연다. 바꿀 것이 없으면 지금 화면을 그대로 둔다.
+  const reopen = changes.length > 0 || !inApp;
+  return { forced: changes.length > 0, changes, navigate: reopen ? HOME_URL : null };
 }
 
 /** 시작 상태 변경 없이 현재 상태가 시작 상태와 같은지만 확인(재접속 복구용). */
