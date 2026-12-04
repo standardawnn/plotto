@@ -118,11 +118,14 @@ export async function flush(): Promise<void> {
   if (!box.length) return;
   flushing = true;
   const batch = box.slice(0, 50);
+  // 응답이 오지 않는 요청 하나가 전송 전체를 막지 않도록 15초 뒤 끊고 다시 보낸다(서버는 중복을 무시한다). keepalive 는 본문 한도(64KB)가 있어 작을 때만 쓴다.
+  const body = JSON.stringify({ events: batch });
+  const ctl = new AbortController(); const cut = window.setTimeout(() => ctl.abort(), 15_000);
   try {
     const res = await fetch(UT_API, {
-      method: 'POST', keepalive: true,
+      method: 'POST', keepalive: body.length < 60_000, signal: ctl.signal,
       headers: { 'content-type': 'application/json', 'x-ut-key': state.linkKey || '' },
-      body: JSON.stringify({ events: batch }),
+      body,
     });
     if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)) {
       // 4xx(형식·키 오류)는 다시 보내도 같은 결과라 대기열에서 뺀다.
@@ -136,6 +139,7 @@ export async function flush(): Promise<void> {
     lastError = err instanceof Error ? err.message : 'network';
     backoff = Math.min(backoff ? backoff * 2 : 1000, 30_000);
   } finally {
+    window.clearTimeout(cut);
     flushing = false;
     notify();
   }

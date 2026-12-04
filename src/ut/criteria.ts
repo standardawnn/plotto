@@ -96,14 +96,17 @@ export function evaluate(goal: GoalId, c: Ctx): Evaluation {
       const room = log.marks.some(m => m.name === 'session_room_opened');
       const ids = s.participants;
       const booked = !!s.sessionTime;
-      // 참여자 선택값은 메시지 화면(프로필·단체방·AI 대화 제안 시트)에서 들어올 때만 저장된다. 제안 화면(AI 개입)에서 들어온 예약은
-      // 앱이 태훈님으로 고정(예약 화면 문구도 "태훈님께")이라 저장값이 없다 → 예약이 되었고 저장값이 없으면 태훈으로 본다. 유진이 포함되면 오답이다.
-      const partner = ids ? ids.includes('tae') && !ids.includes('yu') : booked;
+      // 참여자 선택값(participants)은 메시지 화면(프로필·단체방·AI 대화 제안 시트)에서 들어올 때만 저장된다. 제안 화면(AI 개입)에서 들어온 예약은
+      // 저장값이 없으므로, 그 예약으로 앱이 실제로 만든 세션 기록(activity.sessions)의 참여자를 근거로 본다:
+      // 가장 최근 세션이 존재하고 태훈을 포함하며 유진을 포함하지 않을 때만 인정(세션 기록이 없으면 인정하지 않는다).
+      const last = s.sessions.length ? s.sessions[s.sessions.length - 1].participantIds : null;
+      const viaSession = !!last && last.includes('taehun') && !last.includes('yujin');
+      const partner = ids ? ids.includes('tae') && !ids.includes('yu') : booked && viaSession;
       return {
         met: partner && booked && room,
         parts: { partner_selected: partner, schedule_set: booked, session_entered: room },
         facts: [`예약한 일정: ${s.sessionTime ?? '없음'}`, `함께할 팀원: ${ids ? ids.map(i => (i === 'tae' ? '태훈' : '유진')).join('·') : '기록 없음'}`, `공동세션 화면 진입: ${room ? '예' : '아니오'}`],
-        detail: { session_time: s.sessionTime, participants: ids, room_opened: room, partner_basis: ids ? 'saved_selection' : 'app_fixed_partner_taehun' },
+        detail: { session_time: s.sessionTime, participants: ids, room_opened: room, partner_basis: ids ? 'saved_selection' : (viaSession ? 'session_record_taehun' : 'none'), session_participants: last },
       };
     }
     case 'session_result_checked': {

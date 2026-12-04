@@ -238,3 +238,8 @@ npm run ut:dev       # http://localhost:4180/?k=local-key , /admin (비밀번호
 - 서술형 답변은 화면 접근 여부(성공 조건)와 답변 정확도(`answer_status`: correct/partial/incorrect/empty)를 별도로 기록하며, 정답 키워드는 서버에만 있습니다.
 - 백오피스: 판정 배지, 이동 경로, 마지막 화면, 응답 시점 화면, 근거(evidence/reasons), 필터. CSV에 verdict, recovered, claim, wrong_targets, path, evidence, answer_* 등이 포함됩니다.
 - 태스크별 성공 조건: `shared/ut/taskMeta.ts`의 successCriteria 참고(T01 마케팅 공모전 홈+마케팅 프로젝트 선택, T02 수정 의견 ≥1 검토, T03 정리 완료+다음 업무 확인, T04 유진·태훈 모두 공유, T05 시장 현황 AI 대화, T06 공동세션 제안 도달+제안 시트 확인, T07 시간·참여자·세션 방 확인, T08 브리핑 확인+세션 종료).
+
+## 연구자 가이드·e2e (2026-12-05)
+- `docs/ut/RESEARCHER_GUIDE.md`: 태스크별 정답 경로·버튼명·성공 조건·오인 화면(캡처는 `docs/ut/guide/`).
+- `scripts/e2e/real_run.py`: T01~T06을 실제 클릭으로 끝까지 수행하는 로컬 e2e(건너뛰기 없음).
+- T02 문항을 "저장해 마무리 + 공유"로 수정(판정과 일치). 코드·task_set_version 은 그대로(`ut-2026-12-v2`) — 문구 수정 근거는 `shared/ut/tasks.ts` 주석.

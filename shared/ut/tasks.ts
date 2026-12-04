@@ -67,7 +67,8 @@ export const UT_TASKS: readonly UtTask[] = [
   },
   {
     id: 'T02', version: 2, order: 2, title: '업무 상태 변경 및 공유', required: true,
-    prompt: '기획안 검토와 수정을 모두 마쳤습니다. 업무가 끝났다는 사실을 앱에 반영하고, 팀원이 수정된 기획안을 확인할 수 있도록 전달해 주세요.',
+    // 문구 수정 근거(2026-12-05): 판정은 "수정본 저장으로 업무 완료 처리" + "저장한 버전 공유"인데 기존 문구는 저장을 말하지 않아 실제 행동과 어긋났다. 행동(저장·공유)만 말하고 화면·버튼은 알리지 않는다.
+    prompt: '기획안 검토와 수정을 모두 마쳤습니다. 수정한 기획안을 저장해 작업을 마무리하고, 팀원이 수정된 기획안을 확인할 수 있도록 공유해 주세요.',
     startState: 'plan_reviewable', goal: 'status_and_share',
     followUp: null,
   },
