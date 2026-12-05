@@ -67,6 +67,7 @@ document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
  document.getElementById('login-ut-guest').onclick = () => {
   try { localStorage.setItem('ut.plotto.guest', '1'); } catch { /* ignore */ }
   const input = document.getElementById('nickname'); if (input && !input.value) input.value = '서연';
+  { const nx = document.getElementById('name-next'); if (nx && input && input.value.trim()) nx.disabled = false; }
   show('name');
  };
 })();
