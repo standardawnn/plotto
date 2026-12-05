@@ -33,7 +33,7 @@ export default function ChatShell({
       <div aria-hidden className="absolute inset-x-0 bottom-0 pointer-events-none" style={{ height: 273, background: "radial-gradient(ellipse 129.05% 102.55% at 50% 102.55%, rgba(99,91,255,.3) 1.4423%, rgba(160,144,248,.65) 11.538%, #dcc4f2 21.635%, #d3d1ff 31.25%, #f5f6f9 100%)" }} />
       {chrome(true, true)}
       <header className="absolute inset-x-0 top-0 z-20" style={{ height: 112, borderRadius: "0 0 36px 36px", background: "linear-gradient(180deg,#2540c7,#8da0ff)" }}>
-        <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20, top: 66 }}><BackChevron color="#fff" /></button>
+        <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 10, top: 56, width: 44, height: 44, display: "flex", alignItems: "center", justifyContent: "center" }}><BackChevron color="#fff" /></button>
         {right && <div className="absolute" style={{ right: 20, top: 66 }}>{right}</div>}
         <div className="absolute inset-x-0 flex flex-col items-center pointer-events-none" style={{ top: subtitle ? 58 : 66 }}>
           <p className="font-semibold text-white" style={{ fontSize: 17, lineHeight: "24px" }}>{title}</p>

@@ -206,7 +206,8 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
   };
 
   const onDown = (e: React.PointerEvent) => {
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    // 버튼·링크·입력 위에서 시작한 터치는 캡처하지 않는다(WebKit에서 click이 컨테이너로 재지정되어 뒤로가기 등이 눌리지 않는 문제 방지)
+    if (!(e.target as Element).closest?.("button,a,input,textarea,select,[role=button]")) (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!expanded) {
       if (pointers.current.size === 2) {
@@ -334,7 +335,7 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
         : ["프로젝트가 어떻게", "진행되는지 함께 살펴요."];
 
   return (
-    <div ref={screenRef} className="relative w-full h-full overflow-hidden select-none touch-none" style={{ backgroundImage: BG }}>
+    <div ref={screenRef} className={`relative w-full h-full overflow-hidden select-none ${view === "dial" ? "touch-none" : ""}`} style={{ backgroundImage: BG }}>
       {!docOpen && !shareOpen && <DeviceChrome light/>}
       <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-[520px] overflow-clip">
         {/* DialBackground — static: the circles never rotate */}
@@ -500,7 +501,7 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
 
         {/* FixedHeader */}
         <div className="absolute inset-x-0 top-0 z-20">
-          <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20 * s, top: 72 * s, width: 24 * s, height: 24 * s }}>
+          <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20 * s - 10, top: 72 * s - 10, width: 24 * s + 20, height: 24 * s + 20, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <img alt="" src={imgChevron} className="block size-full" />
           </button>
           <div

@@ -102,7 +102,7 @@ function ScenarioDocFlow({ s, sc, onClose }: { s: number; sc: Scenario; onClose:
 
 function BackButton({ s, onClick, top = 74 }: { s: number; onClick: () => void; top?: number }) {
   return (
-    <button aria-label="뒤로가기" onClick={onClick} className="absolute" style={{ left: 20 * s, top: top * s, width: 24 * s, height: 24 * s }}>
+    <button aria-label="뒤로가기" onClick={onClick} className="absolute" style={{ left: 20 * s - 10, top: top * s - 10, width: 24 * s + 20, height: 24 * s + 20, display: "flex", alignItems: "center", justifyContent: "center" }}>
       <img alt="" src={imgChevronLeft} className="block" style={{ width: 24 * s, height: 24 * s }} />
     </button>
   );

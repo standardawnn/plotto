@@ -64,7 +64,7 @@ export default function Messages({ onBack, onHome, chrome }: { onBack: () => voi
       <div className="absolute inset-0 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="relative mx-auto w-full max-w-[520px]" style={{ paddingBottom: 150 }}>
           <div className="relative text-white" style={{ height: 122, borderRadius: "0 0 28px 28px", background: "linear-gradient(#2e49d1, #8da0ff)" }}>
-            <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20, top: 70 }}><BackChevron color="#fff" /></button>
+            <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 10, top: 60, width: 44, height: 44, display: "flex", alignItems: "center", justifyContent: "center" }}><BackChevron color="#fff" /></button>
             <div className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center rounded-full bg-white/20" style={{ top: 62, height: 38, paddingInline: 22, gap: 6 }}>
               <span className="font-medium" style={{ fontSize: 16 }}>마케팅 공모전</span>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
