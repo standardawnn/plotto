@@ -15,3 +15,15 @@
 .ut-na{width:100%;margin-top:6px;border:1px solid #dce3ef;background:white;border-radius:10px;padding:8px;color:#43516a;font-size:12px}.ut-na.on{background:#385be8;border-color:#385be8;color:white}
 .ut-prev{margin-top:10px;padding:10px;border-radius:12px;background:#f5f7fc;max-height:180px;overflow:auto}.ut-prev b{font-size:12px}.ut-prev p{margin:2px 0 8px}
 .ut-settings{margin-top:12px;border-top:1px solid #eef1f7;padding-top:8px}.ut-link{border:0;background:transparent;color:#385be8;font-size:11px;padding:0;text-decoration:underline}
+
+/* ---- 모바일: 접힌 태스크 알림은 오른쪽 가장자리 세로 탭(앱 GNB·버튼 위로 올라오지 않음), 펼친 안내는 보이는 화면(키보드 위) 안에 둔다 ---- */
+.ut-short{display:none}
+@media (max-width:600px){
+  .ut-quest{left:0;right:0;top:auto;bottom:0;height:0}
+  .ut-toggle[data-open="0"]{position:fixed;float:none;right:env(safe-area-inset-right,0px);left:auto;bottom:auto;top:calc(var(--ut-vtop,0px) + min(var(--ut-tab-y,45vh),calc(var(--ut-vh,100vh) - 90px)));width:20px;height:68px;padding:0;border-radius:10px 0 0 10px;box-shadow:-2px 2px 10px #14295c30;opacity:.92;touch-action:none;display:flex;align-items:center;justify-content:center}
+  .ut-toggle[data-open="0"] .ut-long{display:none}
+  .ut-toggle[data-open="0"] .ut-short{display:block;writing-mode:vertical-rl;font-size:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+  .ut-toggle[data-open="1"]{position:fixed;float:none;right:10px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--ut-kb,0px))}
+  .ut-card{position:fixed;left:10px;right:10px;width:auto;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 52px + var(--ut-kb,0px));max-height:calc(var(--ut-vh,100dvh) - 88px - env(safe-area-inset-bottom,0px))}
+  .ut-card-static{position:static;width:auto}
+}

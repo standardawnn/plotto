@@ -501,7 +501,7 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
 
         {/* FixedHeader */}
         <div className="absolute inset-x-0 top-0 z-20">
-          <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20 * s - 10, top: 72 * s - 10, width: 24 * s + 20, height: 24 * s + 20, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <button aria-label="뒤로가기" onClick={onBack} className="absolute" style={{ left: 20 * s, top: 72 * s, width: 24 * s, height: 24 * s }}>
             <img alt="" src={imgChevron} className="block size-full" />
           </button>
           <div

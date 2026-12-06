@@ -118,12 +118,12 @@ export async function flush(): Promise<void> {
   if (!box.length) return;
   flushing = true;
   const batch = box.slice(0, 50);
-  // 응답이 오지 않는 요청 하나가 전송 전체를 막지 않도록 15초 뒤 끊고 다시 보낸다(서버는 중복을 무시한다). keepalive 는 본문 한도(64KB)가 있어 작을 때만 쓴다.
+  // 응답이 오지 않는 요청 하나가 전송 전체를 막지 않도록 15초 뒤 끊고 다시 보낸다(서버는 중복을 무시한다). 일반 전송에는 keepalive 를 쓰지 않는다: 브라우저(Chrome)는 keepalive 요청의 누적 본문을 약 64KB 로 묶어 두어, 긴 세션에서 한도를 넘으면 이후 모든 전송이 즉시 실패했다(페이지를 떠날 때는 flushOnExit 의 sendBeacon 이 맡는다).
   const body = JSON.stringify({ events: batch });
   const ctl = new AbortController(); const cut = window.setTimeout(() => ctl.abort(), 15_000);
   try {
     const res = await fetch(UT_API, {
-      method: 'POST', keepalive: body.length < 60_000, signal: ctl.signal,
+      method: 'POST', signal: ctl.signal,
       headers: { 'content-type': 'application/json', 'x-ut-key': state.linkKey || '' },
       body,
     });
