@@ -9,9 +9,11 @@
  *    같은 T01 이라도 v1 과 v2 는 의미가 다르므로 절대 합쳐 집계하지 않는다(모든 집계는 task_set_version 으로 먼저 나눈다).
  *  - 참여자 문구, 시작 상태, 성공 조건 중 하나라도 바꾸면 해당 태스크의 version 을 올리고 TASK_SET_VERSION 도 올린다.
  *  - v1 정의는 shared/ut/tasks.v1.ts 에 보존되어 있다(이미 수집된 기록 해석용).
+ *  - ut-2026-12-v2.1(2026-12-06): TASK 03~05 참여자 문구 확정본 적용(T03·T04·T05 version 3). 구성·순서·시작 상태·성공 조건은 같다.
+ *    이전 문구(ut-2026-12-v2)는 shared/ut/tasks.v2.ts 에 보존하고, 그 기록은 그 세트로 따로 조회·집계한다.
  */
 export const UT_VERSION = 'v2';
-export const TASK_SET_VERSION = 'ut-2026-12-v2';
+export const TASK_SET_VERSION = 'ut-2026-12-v2.1';
 
 /** 시작 상태. shell 이 태스크를 시작할 때 이 상태를 확인하고, 맞지 않으면 복구한 뒤 ut_state_reset 으로 기록한다. */
 export type StartStateId =
@@ -73,20 +75,20 @@ export const UT_TASKS: readonly UtTask[] = [
     followUp: null,
   },
   {
-    id: 'T03', version: 2, order: 3, title: '중단된 업무 재개', required: true,
-    prompt: '기획안 작업으로 잠시 미뤄두었던 기업분석 보고서를 마저 작성하려고 합니다. 이전에 작업하던 보고서를 열어주세요.',
+    id: 'T03', version: 3, order: 3, title: '중단된 업무 재개', required: true,
+    prompt: '기획안을 준비하느라 잠시 멈췄던 AI 서비스 시장 현황 분석을 이어가려고 합니다. 이전에 진행하던 분석 작업을 찾아 다시 열어 주세요.',
     startState: 'report_resumable', goal: 'report_resumed',
     followUp: null,
   },
   {
-    id: 'T04', version: 2, order: 4, title: '업무 중 어려움 해결', required: true,
-    prompt: '기업분석 보고서에 협업 과정의 AI 서비스 활용 사례를 작성하고 있습니다. 관련 정보가 부족해 작성에 어려움을 겪고 있습니다. 작업을 이어갈 방법을 찾아보세요.',
+    id: 'T04', version: 3, order: 4, title: '업무 중 어려움 해결', required: true,
+    prompt: '조사 자료만으로는 AI 서비스가 실제로 팀 협업에 어떻게 쓰이는지 기획안에 설명하기 어렵습니다. 플로토에 도움을 요청하고, 작업을 어떻게 이어갈 수 있는지 확인해 주세요.',
     startState: 'report_resumable', goal: 'support_found',
     followUp: { id: 'T04-q1', question: '어떤 정보를 찾았으며, 현재 작업에 어떻게 도움이 될 것 같나요?', required: true },
   },
   {
-    id: 'T05', version: 2, order: 5, title: '협업 참여', required: true,
-    prompt: '관련 자료를 조사한 팀원과 보고서 내용을 함께 검토하려고 합니다. 논의 일정을 정하고 자료를 함께 살펴볼 수 있는 화면까지 이동해 주세요.',
+    id: 'T05', version: 3, order: 5, title: '협업 참여', required: true,
+    prompt: '사례를 조사한 팀원과 어떤 내용을 기획안에 넣을지 함께 검토하려고 합니다. 그 팀원과 논의할 일정을 잡고, 자료를 함께 볼 수 있는 화면까지 이동해 주세요.',
     startState: 'session_proposed', goal: 'session_booked_and_entered',
     followUp: null,
   },

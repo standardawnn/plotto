@@ -2,10 +2,16 @@
 import { TASK_META_V1 } from './taskMeta.v1.js';
 import { TASK_META } from './taskMeta.js';
 import { TASK_SET_VERSION_V1 } from './tasks.v1.js';
+import { TASK_SET_VERSION_V2_0, UT_TASKS_V2_0 } from './tasks.v2.js';
 import type { MetaAny } from './registry.js';
 
 export function metaOf(setVersion: string, id: string): MetaAny | null {
   if (setVersion === TASK_SET_VERSION_V1) return (TASK_META_V1.find(m => m.id === id) as MetaAny | undefined) ?? null;
+  if (setVersion === TASK_SET_VERSION_V2_0) {
+    // 이전 v2 세트: 참여자 문구만 달랐고 성공 조건·부분 조건은 현재 메타와 같다. 버전만 그 세트의 태스크 버전으로 맞춘다.
+    const m = TASK_META.find(x => x.id === id), t = UT_TASKS_V2_0.find(x => x.id === id);
+    return m && t ? ({ ...m, version: t.version } as MetaAny) : null;
+  }
   return (TASK_META.find(m => m.id === id) as MetaAny | undefined) ?? null;
 }
 export const metaHoldAtClaim = (id: string) => TASK_META.find(m => m.id === id)?.holdAtClaim ?? false;

@@ -112,7 +112,7 @@ const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** facts.session_time: T07 에서 앱에 기록된 실제 일정(예: "오후 7:00"). */
 export function checkAnswer(taskId: string, answer: string | null | undefined, facts: { session_time?: string | null } = {}, setVersion: string | null = null): AnswerCheck {
   const text = norm(answer ?? '');
-  const v2 = setVersion === 'ut-2026-12-v2';
+  const v2 = setVersion === 'ut-2026-12-v2' || setVersion === 'ut-2026-12-v2.1'; // v2.1 은 T03~05 문구만 개정, 서술형 문항·기준 동일
   const RULES = v2 ? RULES_V2 : RULES_V1;
   if (!v2 && taskId === 'T07') {
     if (!text) return { status: 'empty', matched: [], missing: ['일정'], note: '앱에 기록된 예약 일정과 답변이 같은지 비교' };
