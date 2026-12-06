@@ -59,14 +59,15 @@ document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
  document.documentElement.setAttribute('data-ut-login', '1');
  const kakao = document.getElementById('login-kakao');
  kakao.hidden = true;
- const form = document.getElementById('email-form'); if (form) form.hidden = true;
- loginPage.querySelectorAll('.social-divider, .recent-login').forEach(el => { el.hidden = true; });
+ // 이메일 폼·"또는 간편 로그인"·"최근 로그인"은 이 아래에서 만들어지므로 숨김은 만든 뒤(hideRealLoginForUt)에 한다
  loginPage.querySelector('h1').innerHTML = '테스트용 계정으로<br>시작해요';
  loginPage.querySelector('.account-content > p').textContent = '이 테스트에서는 실제 로그인을 사용하지 않아요. 아래 버튼을 눌러 주세요.';
  kakao.insertAdjacentHTML('afterend', '<button class="social-button" id="login-ut-guest" type="button" style="background:#385be8;color:#fff;border-color:#385be8">테스트용 로그인</button>');
  document.getElementById('login-ut-guest').onclick = () => {
   try { localStorage.setItem('ut.plotto.guest', '1'); } catch { /* ignore */ }
   const input = document.getElementById('nickname'); if (input && !input.value) input.value = '서연';
+  // 값을 코드로 넣으면 input 이벤트가 없어 '다음'이 비활성으로 남는다. 미리 채운 이름 그대로도 넘어갈 수 있게 맞춘다.
+  const next = document.getElementById('name-next'); if (input && next) next.disabled = !input.value.trim();
   show('name');
  };
 })();
@@ -138,6 +139,12 @@ loginForm.innerHTML = '<label class="account-field">아이디 (이메일)<input 
 loginContent.insertBefore(loginForm, loginContent.querySelector('.social-list'));
 loginContent.querySelector('.social-list').insertAdjacentHTML('beforebegin', '<div class="social-divider">또는 간편 로그인</div>');
 loginForm.onsubmit = e => { e.preventDefault(); document.getElementById('login-error').textContent = '아이디 로그인은 아직 연결 준비 중이에요. 카카오로 로그인해 주세요.'; loginForm.elements.password.value = ''; };
+// UT 참여자: 실제 로그인(이메일 폼·간편 로그인 구분선·최근 로그인)은 숨기고 "테스트용 로그인"만 남긴다(위 UT 블록이 data-ut-login 을 붙임)
+(function hideRealLoginForUt() {
+ if (!document.documentElement.hasAttribute('data-ut-login')) return;
+ loginForm.hidden = true;
+ loginPage.querySelectorAll('.social-divider, .recent-login').forEach(el => { el.hidden = true; });
+})();
 
 const signupPage = document.createElement('section');
 signupPage.id = 'signup'; signupPage.className = 'page gradient'; signupPage.hidden = true;
