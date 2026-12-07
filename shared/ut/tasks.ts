@@ -12,7 +12,7 @@
  *  - ut-2026-12-v2.1(2026-12-06): TASK 03~05 참여자 문구 확정본 적용(T03·T04·T05 version 3). 구성·순서·시작 상태·성공 조건은 같다.
  *    이전 문구(ut-2026-12-v2)는 shared/ut/tasks.v2.ts 에 보존하고, 그 기록은 그 세트로 따로 조회·집계한다.
  *  - ut-2026-12-v3(2026-12-07): 5개 태스크. v2.1 의 TASK 04(업무 중 어려움 해결)와 TASK 05(협업 참여)를 하나의 TASK 04 로 합치고
- *    (도움 요청 → 태훈과 일정 예약 → 세션 입장, 서술형 문항 새로 작성), v2.1 의 TASK 06(협업 결과 활용)을 TASK 05 로 옮겼다.
+ *    (도움 요청 → 태훈과 일정 예약 → 세션 입장, 서술형 문항 없음), v2.1 의 TASK 06(협업 결과 활용)을 TASK 05 로 옮겼다.
  *    v2.1(6개) 정의는 shared/ut/tasks.v2_1.ts 에 보존한다. v3 의 T05 는 v2.1 의 T05 와 다른 태스크이므로 세트로 나눠 해석한다.
  */
 export const UT_VERSION = 'v3';
@@ -90,7 +90,7 @@ export const UT_TASKS: readonly UtTask[] = [
     id: 'T04', version: 4, order: 4, title: '어려움 해결과 협업 참여', required: true,
     prompt: '태훈이 조사한 AI 서비스 사례만으로는 기획안에 어떤 내용을 넣을지 판단하기 어렵습니다. 플로토에 도움을 요청한 뒤, 태훈과 함께 자료를 검토할 시간을 잡고 예약한 세션에 들어가 주세요.',
     startState: 'report_resumable', goal: 'support_to_session',
-    followUp: { id: 'T04-q2', question: '플로토는 왜 태훈과 함께 이야기하자고 했나요?', required: true },
+    followUp: null,   // 서술형 없음(난이도 평가만). 행동 데이터로만 판정
   },
   {
     // v3(2026-12-07): v2.1 의 TASK 06 과 같은 내용(문구·시작 상태·성공 조건·서술형 문항 동일)을 5번째로 옮김
