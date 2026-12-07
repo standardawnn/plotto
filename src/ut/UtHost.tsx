@@ -80,6 +80,8 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const [errorNote, setErrorNote] = useState('');
   const [errorBlocking, setErrorBlocking] = useState(false);
   const [prevOpen, setPrevOpen] = useState(false);
+  /** 서술형 문항 단계에서 방금 한 태스크 내용을 다시 펼쳐 보기(읽기 전용, 태스크 상태·시간은 바꾸지 않음) */
+  const [taskView, setTaskView] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // ---- 모바일 오버레이 배치: 접은 태스크 알림은 오른쪽 가장자리 탭으로 두고(앱 터치 영역 확보), 키보드가 올라오면 보이는 영역 안에서만 배치한다 ----
   const tabRef = useRef<HTMLButtonElement | null>(null);
@@ -222,7 +224,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     if (res.forced || res.changes.length || retry) emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate, reason: retry ? 'retry' : 'task_start' }, t.id);
     if (res.navigate) navigate(res.navigate);
     locRef.current = null;
-    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(res.forced ? '이 태스크를 시작할 수 있도록 앱 상태를 맞췄어요. 화면이 잠시 새로 열려요.' : ''); setOpen(true); setPrevOpen(false);
+    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(res.forced ? '이 태스크를 시작할 수 있도록 앱 상태를 맞췄어요. 화면이 잠시 새로 열려요.' : ''); setOpen(true); setPrevOpen(false); setTaskView(false);
     if (t.id === 'T04') stage('condition', true, { note: '시나리오상 조건(앱의 자동 감지가 아님)' });
     // 시작 시 이미 충족된 부분 조건이 있으면 그 사실을 따로 남긴다(시작 상태 복구가 정확하면 없어야 한다)
     setTimeout(() => {
@@ -460,7 +462,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     const goalNow = !!utRef.current.runs[task.id]?.goalAt;
     critical(emit(kind === 'submitted' ? 'ut_task_submitted' : 'ut_task_skipped', { duration_ms: duration, goal_reached: goalNow, hints: run.hints ?? 0 }, task.id));
     const d: Draft = { difficulty: null, answer: '', openedAt: at };
-    setDraftState(d);
+    setDraftState(d); setTaskView(false);
     update(s => ({ ...s, phase: 'feedback', runs: { ...s.runs, [task.id]: { ...s.runs[task.id], status: 'feedback', endedAt: at, draft: d, ...(kind === 'skipped' ? { skipped: true } : {}) } } }));
   };
   const retry = () => {
@@ -511,6 +513,10 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const showPrevious = () => {
     setPrevOpen(!prevOpen);
     if (!prevOpen) emit('ut_previous_viewed', { task_ids: UT_TASKS.slice(0, ut.taskIndex).map(t => t.id) }, currentTaskId());
+  };
+  const toggleTaskView = () => {
+    const next = !taskView; setTaskView(next);
+    if (next && task) emit('ut_prompt_viewed', { reopened: true, phase: 'feedback' }, task.id);
   };
   const togglePanel = () => {
     const next = !open; setOpen(next);
@@ -646,6 +652,9 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
         <label>{DIFFICULTY_QUESTION}</label>
         <div className="ut-scale" role="radiogroup" aria-label={DIFFICULTY_QUESTION}>{DIFFICULTY_LABELS.map((l, i) => <button key={l} role="radio" aria-checked={draft.difficulty === i + 1} className={draft.difficulty === i + 1 ? 'on' : ''} onClick={() => setDraft({ ...draft, difficulty: i + 1 })}><b>{i + 1}</b><small>{l}</small></button>)}</div>
         {task.followUp && <>
+          {/* 서술형 문항은 방금 한 태스크 내용에 대해 묻기 때문에, 태스크를 다시 볼 수 있게 한다 */}
+          <div className="ut-actions"><button onClick={toggleTaskView} aria-expanded={taskView}>{taskView ? '태스크 내용 접기' : '← 이전: 태스크 보기'}</button></div>
+          {taskView && <div className="ut-prev" role="region" aria-label="방금 한 태스크(읽기 전용)"><div><b>TASK {String(task.order).padStart(2, '0')} · {task.title}</b><p>{task.prompt}</p></div><p className="ut-note">태스크 내용은 읽기만 할 수 있어요. 아래 질문에 답한 뒤 다음으로 넘어가 주세요.</p></div>}
           <label htmlFor="ut-answer">{task.followUp.question}{task.followUp.required && !run?.skipped ? '' : ' (선택)'}</label>
           <textarea id="ut-answer" data-ut-mask value={draft.kind === 'dont_know' ? '' : draft.answer} disabled={draft.kind === 'dont_know'} onChange={e => setDraft({ ...draft, answer: e.target.value, kind: 'typed' })} placeholder="자유롭게 적어 주세요. 개인정보는 적지 말아 주세요." />
           <label className="ut-inline"><input type="checkbox" checked={draft.kind === 'dont_know'} onChange={e => setDraft(e.target.checked ? { ...draft, answer: DONT_KNOW_ANSWER, kind: 'dont_know' } : { ...draft, answer: '', kind: 'typed' })} /> {DONT_KNOW_ANSWER}</label>
