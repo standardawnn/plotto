@@ -10,11 +10,12 @@ for (const set of SETS) {
     ids.add(t.id);
     const m = metaOf(set.setVersion, t.id);
     if (!m || m.version !== t.version) errors.push(`[${set.utVersion}] ${t.id}@v${t.version} 메타 없음`);
-    if (set.utVersion === 'v2') {
-      if (set.holdAtClaim(t.id) !== (m?.holdAtClaim ?? false)) errors.push(`[v2] ${t.id} holdAtClaim 이 registry 와 taskMeta 에서 다름`);
+    if (set.utVersion !== 'v1') {
+      const tag = `[${set.setVersion}]`;
+      if (set.holdAtClaim(t.id) !== (m?.holdAtClaim ?? false)) errors.push(`${tag} ${t.id} holdAtClaim 이 registry 와 taskMeta 에서 다름`);
       const parts = GOAL_PARTS[t.goal as GoalId];
       const metaParts = (m?.parts ?? []).map(p => p.id);
-      if (!parts || parts.join() !== metaParts.join()) errors.push(`[v2] ${t.id} 부분 조건 ID 불일치: ${parts?.join()} / ${metaParts.join()}`);
+      if (!parts || parts.join() !== metaParts.join()) errors.push(`${tag} ${t.id} 부분 조건 ID 불일치: ${parts?.join()} / ${metaParts.join()}`);
     }
   }
 }

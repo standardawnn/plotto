@@ -104,6 +104,12 @@ const RULES_V2: Record<string, Rule> = {
   },
 };
 
+/** v3 규칙(ut-2026-12-v3, 5개 태스크). T01 은 v2 와 같고, T04 는 서술형 없음, T05 는 v2 의 T06 과 같은 문항·기준이다. */
+const RULES_V3: Record<string, Rule> = {
+  T01: RULES_V2.T01,
+  T05: RULES_V2.T06,
+};
+
 /** "모르겠어요 / 찾지 못했어요"처럼 답을 못 찾았다고 밝힌 응답. 정답으로 취급하지 않고 별도로 기록한다. */
 export const isDontKnow = (text: string) => /^(모르겠|잘 모르|찾지 못|못 찾|찾을 수 없|없어요$|모름)/.test(text.trim()) || text.includes('모르겠어요 / 찾지 못했어요');
 
@@ -112,8 +118,9 @@ const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** facts.session_time: T07 에서 앱에 기록된 실제 일정(예: "오후 7:00"). */
 export function checkAnswer(taskId: string, answer: string | null | undefined, facts: { session_time?: string | null } = {}, setVersion: string | null = null): AnswerCheck {
   const text = norm(answer ?? '');
-  const v2 = setVersion === 'ut-2026-12-v2' || setVersion === 'ut-2026-12-v2.1'; // v2.1 은 T03~05 문구만 개정, 서술형 문항·기준 동일
-  const RULES = v2 ? RULES_V2 : RULES_V1;
+  const v3 = setVersion === 'ut-2026-12-v3';
+  const v2 = v3 || setVersion === 'ut-2026-12-v2' || setVersion === 'ut-2026-12-v2.1'; // v2.1 은 T03~05 문구만 개정, 서술형 문항·기준 동일
+  const RULES = v3 ? RULES_V3 : v2 ? RULES_V2 : RULES_V1;
   if (!v2 && taskId === 'T07') {
     if (!text) return { status: 'empty', matched: [], missing: ['일정'], note: '앱에 기록된 예약 일정과 답변이 같은지 비교' };
     const actual = facts.session_time ?? null;

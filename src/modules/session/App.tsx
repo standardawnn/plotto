@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { mmddCompact, mmddDay } from '../../today'
 import { go, recordJourney } from '../../journey'
 import { utMark } from '../../ut/mark'
@@ -374,7 +374,9 @@ function SessionFileScroller({
     pointerId: number
     startX: number
     scrollLeft: number
+    moved: boolean
   } | null>(null)
+  const justDragged = useRef(false)
 
   return (
     <div
@@ -384,21 +386,39 @@ function SessionFileScroller({
       tabIndex={0}
       onPointerDown={(event) => {
         if (event.pointerType !== "mouse" || event.button !== 0) return
+        // 마우스를 잡는 건 실제로 끌기 시작했을 때(5px 이상)만. 바로 잡으면 안의 폴더 클릭이 전달되지 않는다
         drag.current = {
           pointerId: event.pointerId,
           startX: event.clientX,
           scrollLeft: event.currentTarget.scrollLeft,
+          moved: false,
         }
-        event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
         const current = drag.current
         if (!current || current.pointerId !== event.pointerId) return
+        if (!current.moved) {
+          if (Math.abs(event.clientX - current.startX) < 5) return
+          current.moved = true
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }
         event.currentTarget.scrollLeft =
           current.scrollLeft - (event.clientX - current.startX)
       }}
+      onPointerUp={() => {
+        justDragged.current = !!drag.current?.moved
+        drag.current = null
+      }}
       onLostPointerCapture={() => {
         drag.current = null
+      }}
+      onClickCapture={(event) => {
+        // 끌어서 넘긴 직후의 클릭은 폴더 열기로 보지 않는다
+        if (justDragged.current) {
+          justDragged.current = false
+          event.stopPropagation()
+          event.preventDefault()
+        }
       }}
     >
       {children}
@@ -406,18 +426,40 @@ function SessionFileScroller({
   )
 }
 
+/** 팀원별 맞춤 코멘트 전달 화면(의견 분석 및 전달, flow=classification)으로 이동. 셸이 없으면 mobile.tsx 가 같은 메시지로 이동한다 */
+function openMemberComments() {
+  window.parent.postMessage({ type: "plotto:navigate", screen: 3 }, window.location.origin)
+}
+
 function SessionFolder({
   review = false,
   className = "",
+  onOpen,
 }: {
   review?: boolean
   className?: string
+  /** 있으면 폴더를 눌러 열 수 있다 */
+  onOpen?: () => void
 }) {
+  const name = review ? "기획안 수정_공동세션" : "AI 서비스 사례_공동세션"
   return (
     <article
       className={`delivery-folder ${
         review ? "review-folder" : ""
       } ${className}`}
+      {...(onOpen && {
+        role: "button",
+        tabIndex: 0,
+        "aria-label": `${name} 열기: 팀원별 맞춤 코멘트 전달`,
+        style: { cursor: "pointer" },
+        onClick: onOpen,
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            onOpen()
+          }
+        },
+      })}
     >
       <Asset
         name={review ? "86716.svg" : "a1b46.svg"}
@@ -428,7 +470,7 @@ function SessionFolder({
         {!review && <Asset name="6c196.svg" />}
       </div>
       <div className="delivery-folder-copy">
-        <p>{review ? "기획안 수정_공동세션" : "AI 서비스 사례_공동세션"}</p>
+        <p>{name}</p>
         <p>3개의 관련된 파일</p>
       </div>
     </article>
@@ -483,7 +525,7 @@ function SessionRecommendations({
         className="recommendation-folders"
         label="공동세션 추천 폴더, 좌우로 스크롤하여 다른 폴더 보기"
       >
-        <SessionFolder className="recommendation-folder" />
+        <SessionFolder className="recommendation-folder" onOpen={openMemberComments} />
         <SessionFolder className="recommendation-folder" review />
       </SessionFileScroller>
       <div

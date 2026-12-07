@@ -105,13 +105,13 @@ export const AI_STAGES: { id: AiStage; label: string; simulated: boolean; note: 
   { id: 'schedule_set', label: '6. 일정 설정', simulated: false, note: '공동세션 일정이 앱에 기록됨' },
   { id: 'session_entered', label: '7. 공동세션 참여', simulated: false, note: '공동세션 화면에 진입' },
   { id: 'result_checked', label: '8. 협업 결과 확인', simulated: false, note: 'Extra 카드 브리핑 보기' },
-  { id: 'followup_checked', label: '9. 후속 업무 확인', simulated: false, note: 'T06 서술형 답변에 후속 업무가 맞게 포함됨(활용 여부는 사후 설문·관찰로 보완)' },
+  { id: 'followup_checked', label: '9. 후속 업무 확인', simulated: false, note: '협업 결과 활용 태스크(v2 T06·v3 T05) 서술형 답변에 후속 업무가 맞게 포함됨(활용 여부는 사후 설문·관찰로 보완)' },
 ];
 
 export type SessionSummary = {
   ut_session_id: string;
   participant_id: string;
-  ut_version: 'v1' | 'v2';
+  ut_version: 'v1' | 'v2' | 'v3';
   task_set_version: string | null;
   /** 효과적 참여 유형(관리자 변경이 있으면 그것, 없으면 서버가 링크 키로 정한 값, 둘 다 없으면 research) */
   participant_type: ParticipantType;
@@ -520,9 +520,10 @@ export function summarizeSessions(events: StoredEvent[], now = Date.now()): Sess
     s.verdicts = countVerdicts(s.tasks);
     s.recovered_count = s.tasks.filter(x => x.recovered).length;
     s.has_system_error = s.has_system_error || s.tasks.some(x => x.system_error);
-    // 후속 업무 확인(AI 단계 9): T06 답변에 후속 업무가 맞게 포함됨
-    if (def.utVersion === 'v2') {
-      const t6 = s.tasks.find(x => x.task_id === 'T06');
+    // 후속 업무 확인(AI 단계 9): 협업 결과 활용 태스크(v2 의 T06, v3 의 T05) 답변에 후속 업무가 맞게 포함됨
+    if (def.utVersion !== 'v1') {
+      const resultTaskId = def.tasks.find(x => x.goal === 'session_result_checked')?.id;
+      const t6 = s.tasks.find(x => x.task_id === resultTaskId);
       if (t6 && t6.answer_check.matched.includes('후속 업무') && !s.ai_stages.followup_checked) s.ai_stages.followup_checked = t6.claimed_at ?? t6.ended_at ?? s.last_activity_at;
     }
     s.recent = clientList.filter(e => e.event !== 'ut_heartbeat').slice(-12).reverse().map(e => ({ at: e.occurred_at, event: e.event, label: label(e), task_id: e.task_id }));

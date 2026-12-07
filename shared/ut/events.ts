@@ -6,7 +6,7 @@
 export const UT_EVENTS = [
   'ut_consent_given',      // 참여·행동 데이터 수집 동의 (동의 이전에는 아무것도 기록하지 않는다). props: consent_version, replay, recording
   'ut_consent_changed',    // 동의 변경(Session Replay·화면 녹화 철회/허용). 철회하면 해당 수집이 즉시 중단된다
-  'ut_prep_started',       // 준비 단계(테스트용 로그인·프로젝트 진입) 시작. 6개 태스크 지표에 포함하지 않는다
+  'ut_prep_started',       // 준비 단계(테스트용 로그인·프로젝트 진입) 시작. 태스크 지표에 포함하지 않는다
   'ut_prep_completed',     // 준비 단계 완료(자동 감지) 또는 forced=true(진행자 도움 없이 자동 준비)
   'ut_prep_issue',         // 준비 단계에서 겪은 문제(별도 기록)
   'ut_started',            // 테스트 시작 (모드 선택 후)
