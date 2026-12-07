@@ -252,6 +252,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
         if (snap.projects.includes(MARKETING) && (chip === null || chip.startsWith('마케팅'))) {
           update(s => ({ ...s, prepDone: true })); setPrepReady(true);
           emit('ut_prep_completed', { forced: false });
+          setOpen(true);   // 홈에 들어오면 접어 둔 패널을 펼쳐 태스크 1 안내를 바로 보여 준다
         }
       }
       if (snapshot().sessionProposed) stage('proposal_generated', true, { note: '미리 정한 응답이 제안 단계에 도달(실제 AI 추론 아님)' });
@@ -597,13 +598,20 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
 
       {(!online || (sync.pending > 3 && lastSyncError())) && <p className="ut-note ut-alert" role="status">{!online ? '인터넷 연결이 끊겼어요. 테스트는 계속할 수 있고, 연결되면 기록이 자동으로 저장돼요.' : `기록 ${sync.pending}건을 아직 보내지 못했어요. 자동으로 다시 시도하고 있어요.`}</p>}
 
-      {ut.phase === 'prep' && <>
+      {ut.phase === 'prep' && (prepReady ? <>
+        {/* 홈에 도착: 준비 안내 대신 태스크 1로 바로 이어지게 안내한다. 태스크 내용은 시작을 누른 뒤에 보여 준다(그때부터 기록). */}
+        <h2>홈 화면에 들어왔어요</h2>
+        <p role="status">준비가 끝났어요. 이제 <b>첫 번째 태스크</b>를 진행할 차례예요.</p>
+        <p className="ut-count">TASK 01 · {UT_TASKS[0].title}</p>
+        <p className="ut-note">아래 버튼을 누르면 태스크 내용이 보이고, 그때부터 진행이 기록돼요.</p>
+        <button className="ut-primary ut-pulse" autoFocus onClick={startFirstTask}>태스크 1 시작하기</button>
+      </> : <>
         <h2>먼저 앱을 열어 둘게요</h2>
         <ol className="ut-steps">{PREP_STEPS.map(s => <li key={s}>{s}</li>)}</ol>
-        {prepReady ? <p role="status"><b>준비가 끝났어요.</b> 아래 버튼으로 첫 태스크를 시작해 주세요.</p> : <p className="ut-note">앱 홈 화면까지 오면 자동으로 알려 드려요.</p>}
-        <button className="ut-primary" disabled={!prepReady} onClick={startFirstTask}>첫 번째 태스크 시작</button>
-        {!prepReady && <div className="ut-actions"><button onClick={prepAssist}>막혔어요 · 자동으로 준비해 주세요</button></div>}
-      </>}
+        <p className="ut-note">앱 홈 화면까지 오면 자동으로 태스크 1 안내가 열려요.</p>
+        <button className="ut-primary" disabled onClick={startFirstTask}>첫 번째 태스크 시작</button>
+        <div className="ut-actions"><button onClick={prepAssist}>막혔어요 · 자동으로 준비해 주세요</button></div>
+      </>)}
 
       {ut.phase === 'task' && ut.mode === 'free' && <>
         <h2>자유롭게 둘러봐 주세요</h2><p>궁금한 기능을 눌러 보고, 다 둘러봤다면 마쳐 주세요.</p>

@@ -27,3 +27,5 @@
   .ut-card{position:fixed;left:10px;right:10px;width:auto;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 52px + var(--ut-kb,0px));max-height:calc(var(--ut-vh,100dvh) - 88px - env(safe-area-inset-bottom,0px))}
   .ut-card-static{position:static;width:auto}
 }
+/* 홈 도착 후 태스크 1 시작 버튼을 눈에 띄게 (움직임을 줄인 설정에서는 멈춤) */
+.ut-pulse{animation:ut-pulse 1.6s ease-in-out 3}@keyframes ut-pulse{0%,100%{box-shadow:0 0 0 0 rgba(56,91,232,.45)}50%{box-shadow:0 0 0 8px rgba(56,91,232,0)}}@media (prefers-reduced-motion:reduce){.ut-pulse{animation:none}}
