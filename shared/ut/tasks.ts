@@ -5,15 +5,18 @@
  * 팀 내부용 검증 목적·성공 조건 설명·정답 기준은 shared/ut/taskMeta.ts 에 있고, 관리자 인증을 거친 API로만 전달된다.
  *
  * 버전 규칙
- *  - UT 버전(UT_VERSION): 태스크 구성이 바뀌면 올린다. v1 = 8개 태스크(ut-2026-12-v1), v2 = 6개 태스크(ut-2026-12-v2).
+ *  - UT 버전(UT_VERSION): 태스크 구성이 바뀌면 올린다. v1 = 8개 태스크(ut-2026-12-v1), v2 = 6개 태스크(ut-2026-12-v2), v3 = 5개 태스크(ut-2026-12-v3).
  *    같은 T01 이라도 v1 과 v2 는 의미가 다르므로 절대 합쳐 집계하지 않는다(모든 집계는 task_set_version 으로 먼저 나눈다).
  *  - 참여자 문구, 시작 상태, 성공 조건 중 하나라도 바꾸면 해당 태스크의 version 을 올리고 TASK_SET_VERSION 도 올린다.
  *  - v1 정의는 shared/ut/tasks.v1.ts 에 보존되어 있다(이미 수집된 기록 해석용).
  *  - ut-2026-12-v2.1(2026-12-06): TASK 03~05 참여자 문구 확정본 적용(T03·T04·T05 version 3). 구성·순서·시작 상태·성공 조건은 같다.
  *    이전 문구(ut-2026-12-v2)는 shared/ut/tasks.v2.ts 에 보존하고, 그 기록은 그 세트로 따로 조회·집계한다.
+ *  - ut-2026-12-v3(2026-12-07): 5개 태스크. v2.1 의 TASK 04(업무 중 어려움 해결)와 TASK 05(협업 참여)를 하나의 TASK 04 로 합치고
+ *    (도움 요청 → 태훈과 일정 예약 → 세션 입장, 서술형 문항 새로 작성), v2.1 의 TASK 06(협업 결과 활용)을 TASK 05 로 옮겼다.
+ *    v2.1(6개) 정의는 shared/ut/tasks.v2_1.ts 에 보존한다. v3 의 T05 는 v2.1 의 T05 와 다른 태스크이므로 세트로 나눠 해석한다.
  */
-export const UT_VERSION = 'v2';
-export const TASK_SET_VERSION = 'ut-2026-12-v2.1';
+export const UT_VERSION = 'v3';
+export const TASK_SET_VERSION = 'ut-2026-12-v3';
 
 /** 시작 상태. shell 이 태스크를 시작할 때 이 상태를 확인하고, 맞지 않으면 복구한 뒤 ut_state_reset 으로 기록한다. */
 export type StartStateId =
@@ -31,6 +34,7 @@ export type GoalId =
   | 'report_resumed'
   | 'support_found'
   | 'session_booked_and_entered'
+  | 'support_to_session'      // v3 TASK 04: support_found + session_booked_and_entered 를 한 태스크에서
   | 'session_result_checked';
 
 /** 한 태스크 성공 조건을 이루는 부분 조건 ID(참여자 번들에는 ID 만 있다. 설명은 taskMeta). 일부만 충족하면 부분 성공. */
@@ -40,11 +44,12 @@ export const GOAL_PARTS: Record<GoalId, readonly string[]> = {
   report_resumed: ['report_opened'],
   support_found: ['support_discovered', 'support_viewed'],
   session_booked_and_entered: ['partner_selected', 'schedule_set', 'session_entered'],
+  support_to_session: ['support_discovered', 'support_viewed', 'partner_selected', 'schedule_set', 'session_entered'],
   session_result_checked: ['result_checked'],
 };
 
 export type UtTask = {
-  id: string;            // 'T01' … 'T06'
+  id: string;            // 'T01' … 'T05'(v3). 같은 ID 라도 세트가 다르면 다른 태스크
   version: number;
   order: number;
   title: string;         // 참여자에게 보이는 제목 (TASK 이름)
@@ -81,22 +86,18 @@ export const UT_TASKS: readonly UtTask[] = [
     followUp: null,
   },
   {
-    id: 'T04', version: 3, order: 4, title: '업무 중 어려움 해결', required: true,
-    prompt: '조사 자료만으로는 AI 서비스가 실제로 팀 협업에 어떻게 쓰이는지 기획안에 설명하기 어렵습니다. 플로토에 도움을 요청하고, 작업을 어떻게 이어갈 수 있는지 확인해 주세요.',
-    startState: 'report_resumable', goal: 'support_found',
-    followUp: { id: 'T04-q1', question: '어떤 정보를 찾았으며, 현재 작업에 어떻게 도움이 될 것 같나요?', required: true },
+    // v3(2026-12-07): v2.1 의 TASK 04(업무 중 어려움 해결)·TASK 05(협업 참여)를 합침. 도움 요청부터 세션 입장까지 한 태스크
+    id: 'T04', version: 4, order: 4, title: '어려움 해결과 협업 참여', required: true,
+    prompt: '태훈이 조사한 AI 서비스 사례만으로는 기획안에 어떤 내용을 넣을지 판단하기 어렵습니다. 플로토에 도움을 요청한 뒤, 태훈과 함께 자료를 검토할 시간을 잡고 예약한 세션에 들어가 주세요.',
+    startState: 'report_resumable', goal: 'support_to_session',
+    followUp: { id: 'T04-q2', question: '플로토는 왜 태훈과 함께 이야기하자고 했나요?', required: true },
   },
   {
-    id: 'T05', version: 3, order: 5, title: '협업 참여', required: true,
-    prompt: '사례를 조사한 팀원과 어떤 내용을 기획안에 넣을지 함께 검토하려고 합니다. 그 팀원과 논의할 일정을 잡고, 자료를 함께 볼 수 있는 화면까지 이동해 주세요.',
-    startState: 'session_proposed', goal: 'session_booked_and_entered',
-    followUp: null,
-  },
-  {
-    id: 'T06', version: 2, order: 6, title: '협업 결과 활용', required: true,
+    // v3(2026-12-07): v2.1 의 TASK 06 과 같은 내용(문구·시작 상태·성공 조건·서술형 문항 동일)을 5번째로 옮김
+    id: 'T05', version: 4, order: 5, title: '협업 결과 활용', required: true,
     prompt: '방금 들어간 세션에서 팀원과 논의를 마쳤다고 가정해 주세요. 논의 결과를 확인하고 보고서 작성을 이어갈 준비를 해주세요.',
     startState: 'session_finished', goal: 'session_result_checked',
-    followUp: { id: 'T06-q1', question: '팀에서 결정한 내용과 앞으로 본인이 해야 할 일을 각각 한 가지씩 적어주세요.', required: true },
+    followUp: { id: 'T05-q1', question: '팀에서 결정한 내용과 앞으로 본인이 해야 할 일을 각각 한 가지씩 적어주세요.', required: true },
   },
 ];
 
@@ -106,7 +107,7 @@ export const DIFFICULTY_LABELS = ['매우 어려움', '어려움', '보통', '�
 /** 서술형 필수 문항에서 답을 못 찾았을 때 고를 수 있는 응답(정답으로 오해되지 않게 별도 표시). */
 export const DONT_KNOW_ANSWER = '모르겠어요 / 찾지 못했어요';
 
-/** 최종 사후 설문(6개 태스크 종료 후). 태스크 성공률·수행 시간 집계에 포함하지 않는다. */
+/** 최종 사후 설문(모든 태스크 종료 후). 태스크 성공률·수행 시간 집계에 포함하지 않는다. */
 export const SCALE_LABELS = ['전혀 그렇지 않다', '그렇지 않다', '보통이다', '그렇다', '매우 그렇다'] as const;
 export const NA_VALUE = 'na';          // 판단하기 어려움 / 해당 없음(경험하지 못함)
 export const NA_LABEL = '판단하기 어려움 / 해당 없음';

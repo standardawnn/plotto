@@ -58,7 +58,7 @@ export type TaskStat = {
 };
 
 export type Report = {
-  set: { set_version: string; ut_version: 'v1' | 'v2'; label: string };
+  set: { set_version: string; ut_version: 'v1' | 'v2' | 'v3'; label: string };
   basis: Basis;
   population: {
     total_sessions: number; by_type: Record<ParticipantType, number>;

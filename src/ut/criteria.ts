@@ -14,6 +14,7 @@
  *      schedule_set            일정 예약
  *      session_entered         공동세션 화면 진입
  *  T06 result_checked          세션 종료 상태에서 Extra 카드 브리핑을 확인
+ *  (위 번호는 v2 기준. v3(5개)에서는 T04 = 위 T04 + T05 의 다섯 조건(support_to_session), T05 = 위 T06)
  */
 import type { GoalId } from '../../shared/ut/tasks.js';
 import type { AppSnapshot } from './appState';
@@ -109,6 +110,11 @@ export function evaluate(goal: GoalId, c: Ctx): Evaluation {
         detail: { session_time: s.sessionTime, participants: ids, room_opened: room, partner_basis: ids ? 'saved_selection' : (viaSession ? 'session_record_taehun' : 'none'), session_participants: last },
       };
     }
+    case 'support_to_session': {
+      // v3 TASK 04: 제안 발견·확인(support_found) + 태훈과 예약·세션 진입(session_booked_and_entered)을 같은 규칙으로 함께 본다
+      const a = evaluate('support_found', c), b = evaluate('session_booked_and_entered', c);
+      return { met: a.met && b.met, parts: { ...a.parts, ...b.parts }, facts: [...a.facts, ...b.facts], detail: { support: a.detail, session: b.detail } };
+    }
     case 'session_result_checked': {
       const ok = s.briefingChecked && s.sessionFinished;
       return { met: ok, parts: { result_checked: ok }, facts: [`세션 종료 상태: ${s.sessionFinished ? '예' : '아니오'}`, `Extra 카드 브리핑 확인: ${s.briefingChecked ? '예' : '아니오'}`], detail: { briefing_checked: s.briefingChecked, session_time: s.sessionTime } };
@@ -141,6 +147,8 @@ export function similarVisit(goal: GoalId, loc: Loc, c: Ctx): Wrong | null {
     case 'session_booked_and_entered':
       if (k === 'flow:session' && !c.snap.sessionTime) return { kind: 'session_notice_without_booking', label: '공동세션 알림 화면(예약 없이 진입)' };
       return null;
+    case 'support_to_session':
+      return similarVisit('support_found', loc, c) ?? similarVisit('session_booked_and_entered', loc, c);
     case 'session_result_checked':
       if (['dial:before', 'dial:now', 'dial:next'].includes(k) && !c.snap.briefingChecked) return { kind: 'similar_dial_card', label: `${loc.label}(세션 결과 브리핑이 아님)` };
       if (team) return { kind: 'similar_team_chat', label: '팀 대화방(세션 결과 브리핑이 아님)' };
@@ -161,6 +169,6 @@ export function stateWrongs(goal: GoalId, c: Ctx): Wrong[] {
       else if (latest && !s.savedVersionIds.includes(x.fileId)) out.push({ kind: 'unrevised_file_shared', label: `수정 저장본이 아닌 파일 공유(${x.fileId})` });
     }
   }
-  if (goal === 'session_booked_and_entered' && s.participants?.includes('yu')) out.push({ kind: 'wrong_partner', label: '세션 상대로 유진을 선택(자료를 조사한 팀원은 태훈)' });
+  if ((goal === 'session_booked_and_entered' || goal === 'support_to_session') && s.participants?.includes('yu')) out.push({ kind: 'wrong_partner', label: '세션 상대로 유진을 선택(자료를 조사한 팀원은 태훈)' });
   return out;
 }
