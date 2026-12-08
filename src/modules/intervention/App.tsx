@@ -32,6 +32,8 @@ const keyRows = [
   ["⇧", "ㅋ", "ㅌ", "ㅊ", "ㅍ", "ㅠ", "ㅜ", "ㅡ", "⌫"],
 ]
 
+const SEEN_KEY = 'plotto-intervention-seen'
+
 export default function App() {
   const [stage, setStage] = useState<"idle" | "writing" | "sent" | "result">("idle")
   const [showResult, setShowResult] = useState(false)
@@ -52,8 +54,18 @@ export default function App() {
   const [voiceNotice, setVoiceNotice] = useState("")
   const currentPrompt = showResult ? "" : prompt
 
+  // 이미 한 번 끝까지 본 사람이 '이어서 하기'로 다시 들어오면 같은 스크립트를 처음부터 기다리게 하지 않고 바로 제안 화면으로 보낸다.
+  useEffect(() => {
+    let seen = false
+    try { seen = sessionStorage.getItem(SEEN_KEY) === '1' } catch { /* ignore */ }
+    if (!seen) return
+    const timer = window.setTimeout(() => window.parent.postMessage({type: 'plotto:navigate', stage: 3}, '*'), 700)
+    return () => window.clearTimeout(timer)
+  }, [])
+
   useEffect(() => {
     if (!followupsComplete) return
+    try { sessionStorage.setItem(SEEN_KEY, '1') } catch { /* ignore */ }
     const timer = window.setTimeout(() => window.parent.postMessage({type: 'plotto:navigate', stage: 3}, '*'), 2000)
     return () => window.clearTimeout(timer)
   }, [followupsComplete])
