@@ -184,6 +184,8 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
 
   // ---- 판정용 문맥: 앱 상태 + 이번 시도 중의 위치·신호 ----
   const locRef = useRef<Loc | null>(null);
+  const badTicks = useRef(0);
+  const recoverUntil = useRef(0);
   const buildCtx = (r: TaskRun, loc: Loc | null, chip: string | null): Ctx => ({
     snap: snapshot(), base: (r.base as AppSnapshot) ?? snapshot(),
     log: { startedAt: r.startedAt ?? new Date(0).toISOString(), locs: r.locs ?? [], marks: r.marks ?? [] },
@@ -214,17 +216,31 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     if (!t) return;
     const attemptNo = (utRef.current.attempts[t.id] ?? 0) + 1;
     const inApp = appOpen();
+    const { win: w0, doc: d0 } = frameParts();
+    const startLoc = inApp ? readLoc(w0, d0) : null;
     const startScreen = (() => { try { return frame.current?.contentWindow?.location.search ?? ''; } catch { return ''; } })();
-    const res = applyStartState(t.startState, inApp && !retry);
+    // 앞 태스크에서 이어서 시작하는지(안내 문항만 바뀌고 앱은 그대로) / 다시 시도 / 시나리오 전환(홈에서 시작)
+    const res = applyStartState(t.startState, { inApp, retry, atHome: startLoc?.key === 'home' });
     const at = new Date().toISOString();
     const base = snapshot();
     const fresh: TaskRun = { status: 'active', attemptNo, isRetry: retry, startedAt: at, hints: 0, base, locs: [], marks: [], wrongKinds: [], partsMet: [] };
     update(s => ({ ...s, phase: 'task', taskIndex: index, attempts: { ...s.attempts, [t.id]: attemptNo }, runs: { ...s.runs, [t.id]: fresh } }));
-    emit('ut_task_started', { order: t.order, start_state: t.startState, required: t.required, is_retry: retry, attempt_no: attemptNo, app_reopened: !!res.navigate, start_screen: startScreen.slice(0, 60) }, t.id);
-    if (res.forced || res.changes.length || retry) emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, navigated: !!res.navigate, reason: retry ? 'retry' : 'task_start' }, t.id);
-    if (res.navigate) navigate(res.navigate);
-    locRef.current = null;
-    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote(''); setNotice(res.forced ? '이 태스크를 시작할 수 있도록 앱 상태를 맞췄어요. 화면이 잠시 새로 열려요.' : ''); setOpen(true); setPrevOpen(false); setTaskView(false);
+    emit('ut_task_started', {
+      order: t.order, start_state: t.startState, required: t.required, is_retry: retry, attempt_no: attemptNo, app_reopened: !!res.navigate, start_screen: startScreen.slice(0, 60),
+      // 화면 유지 여부: continue(이어서, 앱 그대로) / scenario(세션 종료 후 홈에서 재시작) / strict(첫 시작) / retry. carried_loc 는 이어받은 앱 화면
+      start_mode: res.mode, carried_loc: res.navigate ? null : startLoc?.key ?? null, simulated: res.simulated, kept: res.kept,
+    }, t.id);
+    if (res.forced || res.changes.length || retry) emit('ut_state_reset', { start_state: t.startState, forced: res.forced, changes: res.changes, simulated: res.simulated, navigated: !!res.navigate, reason: retry ? 'retry' : res.mode === 'scenario' ? 'scenario_transition' : 'task_start', start_mode: res.mode }, t.id);
+    if (res.navigate) { locRef.current = null; navigate(res.navigate); }
+    else if (startLoc) {
+      // 이어받은 화면은 이번 태스크에서 "방문"한 것으로 세지 않는다(예: 앞 태스크에서 열어 둔 AI 제안 시트가 떠 있었다는 이유로 발견으로 판정하지 않는다).
+      // 경로 기록에는 시작 위치로만 남긴다.
+      locRef.current = startLoc;
+      emit('ut_location', { key: startLoc.key, label: startLoc.label, flow: startLoc.flow, carried: true }, t.id);
+    } else locRef.current = null;
+    setDraftState({ difficulty: null, answer: '' }); setHintOpen(false); setHintNote('');
+    setNotice(res.mode === 'scenario' && res.navigate ? '공동세션을 마친 상황으로 이어서 시작해요. 앱이 홈 화면으로 새로 열려요.' : res.forced ? '이 태스크를 시작할 수 있도록 앱 상태를 맞췄어요. 화면이 잠시 새로 열려요.' : '');
+    setOpen(true); setPrevOpen(false); setTaskView(false);
     if (t.id === 'T04') stage('condition', true, { note: '시나리오상 조건(앱의 자동 감지가 아님)' });
     // 시작 시 이미 충족된 부분 조건이 있으면 그 사실을 따로 남긴다(시작 상태 복구가 정확하면 없어야 한다)
     setTimeout(() => {
@@ -246,6 +262,20 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
       const loc = readLoc(win, doc);
       const prev = locRef.current;
       const s0 = utRef.current;
+      // 잘못된 경로 복구: 태스크 중 앱 화면이 온보딩·빈 화면·다른 주소에 4초 넘게 머물면(탭 재접속, 로그아웃, 오류 화면 등) 홈으로 돌려보내고
+      // 정상 행동과 구분되게 기록한다. 앱 안의 화면(mobile.html)은 어디에 있든 건드리지 않는다.
+      if (s0.mode === 'task' && (s0.phase === 'task' || s0.phase === 'feedback') && Date.now() > recoverUntil.current) {
+        let p = '';
+        try { p = win?.location.pathname ?? ''; } catch { p = '(다른 출처)'; }
+        if (!p.includes('mobile.html') && snapshot().onboarded) {
+          badTicks.current += 1;
+          if (badTicks.current >= 8) {
+            badTicks.current = 0; recoverUntil.current = Date.now() + 10_000;
+            emit('ut_state_reset', { forced: false, reason: 'route_recovery', changes: [`앱 화면이 ${(p || '빈 화면').slice(0, 60)} 에 머물러 홈으로 복귀`], navigated: true }, currentTaskId());
+            navigate(HOME_URL);
+          }
+        } else badTicks.current = 0;
+      }
       const t = s0.mode === 'task' && s0.phase === 'task' ? UT_TASKS[s0.taskIndex] : null;
       if (Date.now() - lastBackup > 2000) { lastBackup = Date.now(); if (['prep', 'task', 'feedback'].includes(s0.phase)) saveBackup(); }
       // 준비 단계: 마케팅 프로젝트로 앱 홈까지 들어왔는지 자동으로 감지
