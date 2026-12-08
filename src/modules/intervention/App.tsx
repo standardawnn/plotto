@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { dotted } from '../../today'
 import HandoffCharacter from "./HandoffCharacter"
 
@@ -32,19 +32,42 @@ const keyRows = [
   ["⇧", "ㅋ", "ㅌ", "ㅊ", "ㅍ", "ㅠ", "ㅜ", "ㅡ", "⌫"],
 ]
 
-const SEEN_KEY = 'plotto-intervention-seen'
+// ---- 진행 상태(전송 시각 기준) ----
+// 응답 연출은 "질문을 보낸 시각(sentAt)"에서 흐른 시간으로 계산한다. 타이머가 아니라 저장된 시각에서 화면을 만들기 때문에
+// 응답 도중 뒤로 나갔다가 들어와도 같은 질문을 처음부터 다시 재생하지 않고, 나가 있던 동안 지난 시간만큼 이어서 보인다.
+// 제안 화면으로 넘어간 뒤(navigatedAt)에는 완성된 대화를 그대로 보여 주고 직접 이동하는 버튼만 둔다(자동 이동 반복 방지).
+const PROGRESS_KEY = 'plotto-intervention-progress-v1'
+const T = { analyze: 1000, charMs: 8, recommend: 300, followup: 900, navigate: 1000 } // ms. 이전 연출은 질문 후 약 14초
+const REC_AT = T.analyze + resultText.length * T.charMs + T.recommend
+const DONE_AT = REC_AT + followupPrompts.length * T.followup
+const NAV_AT = DONE_AT + T.navigate
+const RETURN_VISIBLE_MS = 1000 // 나갔다 돌아온 사람이 완성된 대화를 볼 최소 시간
+type Saved = { sentAt: number; navigatedAt?: number }
+function loadSaved(): Saved | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(PROGRESS_KEY) || 'null')
+    return v && typeof v.sentAt === 'number' ? v : null
+  } catch { return null }
+}
+function saveProgress(v: Saved) { try { sessionStorage.setItem(PROGRESS_KEY, JSON.stringify(v)) } catch { /* ignore */ } }
+function progressAt(elapsed: number, reduced: boolean) {
+  const result = elapsed >= T.analyze
+  const chars = !result ? 0 : reduced ? resultText.length : Math.min(resultText.length, Math.floor((elapsed - T.analyze) / T.charMs))
+  const recommendations = elapsed >= REC_AT
+  const followups = recommendations ? Math.min(followupPrompts.length, Math.floor((elapsed - REC_AT) / T.followup)) : 0
+  return { result, chars, recommendations, followups, complete: followups >= followupPrompts.length, navDue: elapsed >= NAV_AT }
+}
+const goProposal = () => window.parent.postMessage({ type: 'plotto:navigate', stage: 3 }, '*')
 
 export default function App() {
-  const [stage, setStage] = useState<"idle" | "writing" | "sent" | "result">("idle")
-  const [showResult, setShowResult] = useState(false)
-  const [resultCharacters, setResultCharacters] = useState(0)
-  const [showRecommendations, setShowRecommendations] = useState(false)
+  const [uiStage, setStage] = useState<"idle" | "writing" | "sent" | "result">("idle")
   const [selectedTopic, setSelectedTopic] = useState(1)
-  const [followupMode, setFollowupMode] = useState(false)
-  const [followupMessages, setFollowupMessages] = useState<string[]>([])
-  const [followupsComplete, setFollowupsComplete] = useState(false)
+  const [saved, setSaved] = useState<Saved | null>(loadSaved)
+  const [now, setNow] = useState(() => Date.now())
+  const mountedAt = useRef(Date.now())
+  const sendLock = useRef(false)
+  const reduced = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, [])
   const resultScroll = useRef<HTMLElement>(null)
-  const messageTimers = useRef<number[]>([])
   const [text, setText] = useState("")
   const [typing, setTyping] = useState(false)
   const [sentText, setSentText] = useState("")
@@ -52,93 +75,63 @@ export default function App() {
   const voice = useRef<VoiceRecognition | null>(null)
   const [listening, setListening] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState("")
-  const currentPrompt = showResult ? "" : prompt
 
-  // 이미 한 번 끝까지 본 사람이 '이어서 하기'로 다시 들어오면 같은 스크립트를 처음부터 기다리게 하지 않고 바로 제안 화면으로 보낸다.
+  const started = !!saved
+  const elapsed = saved ? Math.max(0, now - saved.sentAt) : 0
+  const prog = saved ? progressAt(elapsed, reduced) : null
+  const showResult = !!prog?.result
+  const resultCharacters = prog?.chars ?? 0
+  const showRecommendations = !!prog?.recommendations
+  const followupMessages = prog ? followupPrompts.slice(0, prog.followups) : []
+  const followupMode = followupMessages.length > 0
+  const stage = started ? (showResult ? "result" : "sent") : uiStage
+  const currentPrompt = started ? "" : prompt
+  const pending = started && !saved?.navigatedAt // 응답·제안을 만드는 중
+
   useEffect(() => {
-    let seen = false
-    try { seen = sessionStorage.getItem(SEEN_KEY) === '1' } catch { /* ignore */ }
-    if (!seen) return
-    const timer = window.setTimeout(() => window.parent.postMessage({type: 'plotto:navigate', stage: 3}, '*'), 700)
+    if (!saved || saved.navigatedAt) return
+    const id = window.setInterval(() => setNow(Date.now()), 80)
+    return () => window.clearInterval(id)
+  }, [saved])
+
+  // 연출이 끝나면 제안 화면으로 이동한다. 나갔다 돌아와 이미 끝나 있던 경우에도 완성된 대화를 잠깐 보여 준 뒤 이동한다.
+  useEffect(() => {
+    if (!saved || saved.navigatedAt || !prog?.navDue) return
+    const wait = Math.max(0, RETURN_VISIBLE_MS - (Date.now() - mountedAt.current))
+    const timer = window.setTimeout(() => {
+      const next = { ...saved, navigatedAt: Date.now() }
+      saveProgress(next)
+      setSaved(next)
+      goProposal()
+    }, wait)
     return () => window.clearTimeout(timer)
-  }, [])
-
-  useEffect(() => {
-    if (!followupsComplete) return
-    try { sessionStorage.setItem(SEEN_KEY, '1') } catch { /* ignore */ }
-    const timer = window.setTimeout(() => window.parent.postMessage({type: 'plotto:navigate', stage: 3}, '*'), 2000)
-    return () => window.clearTimeout(timer)
-  }, [followupsComplete])
-
-  useEffect(() => {
-    if (!showResult || !showRecommendations) return
-    messageTimers.current = followupPrompts.map((message, index) => window.setTimeout(() => {
-      setFollowupMode(true)
-      setFollowupMessages(messages => [...messages, message])
-      if (index === followupPrompts.length - 1) setFollowupsComplete(true)
-    }, (index + 1) * 3000))
-    return () => messageTimers.current.forEach(timer => window.clearTimeout(timer))
-  }, [showResult, showRecommendations])
+  }, [saved, prog?.navDue])
 
   useEffect(() => {
     if (followupMode) resultScroll.current?.scrollTo({ top: resultScroll.current.scrollHeight, behavior: "smooth" })
-  }, [followupMode, followupMessages])
+  }, [followupMode, followupMessages.length])
 
   useEffect(() => () => voice.current?.stop(), [])
 
-  useEffect(() => {
-    setResultCharacters(0)
-    setShowRecommendations(false)
-    if (!showResult) return
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    let characters = 0
-    const timer = window.setInterval(() => {
-      characters = Math.min(resultText.length, characters + (reducedMotion ? resultText.length : 1))
-      setResultCharacters(characters)
-      if (characters === resultText.length) window.clearInterval(timer)
-    }, 22)
-    return () => window.clearInterval(timer)
-  }, [showResult])
-
-  useEffect(() => {
-    if (!showResult || resultCharacters < resultText.length) return
-    const timer = window.setTimeout(() => setShowRecommendations(true), 550)
-    return () => window.clearTimeout(timer)
-  }, [showResult, resultCharacters])
-
-  useEffect(() => {
-    if (stage !== "sent") return
-    const timer = window.setTimeout(() => {
-      setShowResult(true)
-      setStage("result")
-      window.scrollTo({ top: 0, behavior: "smooth" })
-    }, 2200)
-    return () => window.clearTimeout(timer)
-  }, [stage])
+  const statusText = !pending ? "" : prog?.navDue ? "공동세션 제안 화면으로 이동하고 있어요" : !showResult ? "AI가 답변을 만들고 있어요" : !showRecommendations ? "AI가 답변을 정리하고 있어요" : "공동세션 제안을 준비하고 있어요"
 
   function goBack() {
-    messageTimers.current.forEach(timer => window.clearTimeout(timer))
-    if (followupMode) {
-      setFollowupMode(false)
-      setFollowupMessages([])
-      setFollowupsComplete(false)
-      setStage("result")
-      setTyping(false)
-      setText("")
-      input.current?.blur()
+    voice.current?.stop()
+    input.current?.blur()
+    // 응답 중이거나 이미 끝난 뒤에는 진행 상태가 저장돼 있으므로 그대로 나간다(다시 들어오면 이어서 보인다).
+    if (started || stage === "idle") {
+      window.parent.postMessage({ type: 'plotto:navigate', screen: 1 }, '*')
       return
     }
-    setShowResult(false)
-    voice.current?.stop()
     setTyping(false)
     setStage("idle")
     setText("")
     setSentText("")
     setVoiceNotice("")
-    input.current?.blur()
   }
 
   function startVoice() {
+    if (started) return
     if (listening) {
       voice.current?.stop()
       return
@@ -183,7 +176,7 @@ export default function App() {
         if (previous.length >= currentPrompt.length) return previous
         return currentPrompt.slice(0, previous.length + 1)
       })
-    }, 65)
+    }, 30)
     return () => window.clearInterval(timer)
   }, [typing, currentPrompt])
 
@@ -192,7 +185,7 @@ export default function App() {
   }, [text, currentPrompt])
 
   function begin() {
-    if (showResult) setFollowupMode(true)
+    if (started) return
     setStage("writing")
     setText("")
     setTyping(Boolean(currentPrompt))
@@ -200,15 +193,20 @@ export default function App() {
   }
 
   function send() {
-    if (typing) { setTyping(false); return }
-    if (!text.trim()) return
-    setSentText(text.trim())
-    setStage(showResult ? "result" : "sent")
-    if (showResult) {
-      setFollowupMode(true)
-      setFollowupMessages(messages => [...messages, text.trim()])
-      setVoiceNotice("")
-    }
+    // 질문은 한 번만 보낸다. 응답을 만드는 중이거나 이미 보낸 뒤에는(연타·Enter·키보드 버튼 모두) 무시한다.
+    if (sendLock.current || started) return
+    // 입력 연출이 끝나기 전에 보내도 준비된 질문 전체를 보낸다(한 번 더 눌러야 하던 동작 제거).
+    const question = typing ? prompt : text.trim()
+    if (!question) return
+    sendLock.current = true
+    const next: Saved = { sentAt: Date.now() }
+    saveProgress(next)
+    setSaved(next)
+    setNow(next.sentAt)
+    setTyping(false)
+    setSentText(question)
+    setStage("sent")
+    setVoiceNotice("")
     setText("")
     input.current?.blur()
   }
@@ -300,7 +298,7 @@ export default function App() {
         </article>
         {stage === "sent" && (
           <div className="message" role="status">
-            {sentText}
+            {sentText || prompt}
           </div>
         )}
       </section>}
@@ -346,16 +344,26 @@ export default function App() {
       )}
 
       <div className={`composer-area ${stage === "writing" && !showResult ? "expanded" : ""}`}>
-        {voiceNotice && (
+        {voiceNotice && !started && (
           <p className="voice-notice" role="status">
             {voiceNotice}
           </p>
+        )}
+        {pending && (
+          <p className="gen-status" role="status" aria-live="polite">
+            <span className="gen-dots" aria-hidden="true"><i /><i /><i /></span>
+            {statusText}
+          </p>
+        )}
+        {saved?.navigatedAt && (
+          <button type="button" className="proceed-button" onClick={goProposal}>공동세션 제안 보기</button>
         )}
         <button
           type="button"
           className={`voice-button ${listening ? "listening" : ""}`}
           aria-label={listening ? "음성 입력 중지" : "음성 입력"}
           aria-pressed={listening}
+          disabled={started}
           onClick={startVoice}
         >
           <img src={`${assetPathPrefix}/f8542.svg`} alt="" />
@@ -370,11 +378,11 @@ export default function App() {
           <textarea
             ref={input}
             aria-label="메시지 입력"
-            placeholder="작업을 이어가요..."
+            placeholder={pending ? "AI가 응답하는 중이에요..." : "작업을 이어가요..."}
             value={text}
             rows={stage === "writing" && text.length > 22 ? 2 : 1}
             inputMode={showResult ? "text" : "none"}
-            disabled={showResult && !showRecommendations}
+            disabled={started}
             onFocus={() => {
               if (stage !== "writing") begin()
             }}
@@ -397,7 +405,7 @@ export default function App() {
             type="submit"
             className="send-button"
             aria-label="보내기"
-            disabled={stage !== "writing" || (!typing && !text.trim())}
+            disabled={started || stage !== "writing" || (!typing && !text.trim())}
           >
             <img src={`${assetPathPrefix}/e1ffa.svg`} alt="" />
           </button>

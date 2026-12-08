@@ -162,7 +162,8 @@ export function clearWorkState() {
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('plotto-demo:v1:') && (k.includes(':review:') || k.endsWith(':activity') || k.includes(':doc:'))) rm.push(k); }
     rm.forEach(k => localStorage.removeItem(k));
     localStorage.removeItem('plotto-document-revision-v2');
-    for (const k of ['plotto-journey', 'plotto-work-status-v1', 'plotto-session-participants-v1', 'plotto-intervention-seen']) sessionStorage.removeItem(k);
+    for (let i = sessionStorage.length - 1; i >= 0; i--) { const k = sessionStorage.key(i) || ''; if (k.startsWith('plotto-ai-proposal-unseen:')) sessionStorage.removeItem(k); }
+    for (const k of ['plotto-journey', 'plotto-work-status-v1', 'plotto-session-participants-v1', 'plotto-intervention-progress-v1']) sessionStorage.removeItem(k);
   } catch { /* ignore */ }
 }
 export function writeSessionProposedChat() { patchWork({ sessionProposed: true }); }
