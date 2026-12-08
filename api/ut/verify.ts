@@ -16,7 +16,11 @@ export default async function handler(req: Req, res: Res) {
   const key = (req.headers['x-ut-key'] as string | undefined) || query(req).get('k') || '';
   if (!store || !linkKeyTypes().has(key)) return send(res, 403, { error: 'bad_link_key' });
   let ids: unknown;
-  try { ids = ((await readJson(req, 8192)) as { event_ids?: unknown } | null)?.event_ids; } catch { return send(res, 400, { error: 'bad_json' }); }
+  let body: { event_ids?: unknown; diag?: unknown } | null;
+  try { body = (await readJson(req, 8192)) as { event_ids?: unknown; diag?: unknown } | null; } catch { return send(res, 400, { error: 'bad_json' }); }
+  // 모바일 진단 패널 허용 여부: Development 링크 키일 때만 true. 유형은 서버가 키로 정하고, 응답에는 true/false 만 담아 유형을 알려주지 않는다.
+  if (body?.diag === true) return send(res, 200, { diag: linkKeyTypes().get(key) === 'development' });
+  ids = body?.event_ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every(x => typeof x === 'string' && ID_RE.test(x))) return send(res, 400, { error: 'bad_ids' });
   try {
     const found = await store.existing(ids as string[]);

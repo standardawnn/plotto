@@ -243,3 +243,8 @@ npm run ut:dev       # http://localhost:4180/?k=local-key , /admin (비밀번호
 - `docs/ut/RESEARCHER_GUIDE.md`: 태스크별 정답 경로·버튼명·성공 조건·오인 화면(캡처는 `docs/ut/guide/`).
 - `scripts/e2e/real_run.py`: T01~T06을 실제 클릭으로 끝까지 수행하는 로컬 e2e(건너뛰기 없음).
 - T02 문항을 "저장해 마무리 + 공유"로 수정(판정과 일치). 코드·task_set_version 은 그대로(`ut-2026-12-v2`) — 문구 수정 근거는 `shared/ut/tasks.ts` 주석.
+
+## 모바일 진단 패널 (Development 링크 전용)
+- `UT_LINK_KEYS` 에서 `:development` 로 지정한 링크 키(`/?k=<키>`)로 접속했을 때만 화면 왼쪽 위에 `DIAG <빌드>` 버튼이 나타납니다. 연구·파일럿 링크에서는 그려지지 않고, 서버(`/api/ut/verify` 의 `diag`)가 true/false 만 답합니다.
+- 패널: 셸·iframe 의 innerHeight / clientHeight / visualViewport / safe-area / 단위별(vh·svh·lvh·dvh) 실제 px, 앱 화면 아래 끝 좌표, 하단 CTA 위치와 가려짐 여부, 보이는 영역을 넘는 고정 요소, 주소창·도구막대 변화 기록. `복사` 로 텍스트를 가져갈 수 있고, `경계선 켜기` 로 앱 화면 끝(빨강)과 보이는 영역 끝(파랑)을 그립니다.
+- 앱 화면 높이는 `index.html` 이 계산한 `--app-h`(px)를 씁니다. 홈 화면 앱(독립 실행)만 `100lvh` 입니다.

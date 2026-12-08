@@ -3,7 +3,7 @@
   if (window.__plottoExtra) return; window.__plottoExtra = true;
   var css = document.createElement('style');
   css.textContent = [
-    '.px-screen{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:200;background:#f4f7fd;font-family:Pretendard,sans-serif;color:#354052;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .28s cubic-bezier(.22,.8,.25,1)}',
+    '.px-screen{position:fixed;left:0;top:0;bottom:0;width:100%;z-index:200;background:#f4f7fd;font-family:Pretendard,sans-serif;color:#354052;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .28s cubic-bezier(.22,.8,.25,1)}',
     '.px-screen.in{transform:none}',
     '.px-screen *{box-sizing:border-box}',
     '.px-head{flex:none;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;background:#f4f7fd}',

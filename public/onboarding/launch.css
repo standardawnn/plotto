@@ -54,7 +54,7 @@ input,textarea{font-size:16px!important}
 .splash-character{left:calc(50% - 147px)!important}
 
 /* full-bleed to the very bottom (home indicator area) */
-html:has(body[data-page=launcher]){background:#3a0a1e}html,body{height:100lvh;min-height:100lvh}
+html:has(body[data-page=launcher]){background:#3a0a1e}html,body{height:100%;min-height:100%}
 
 /* device top safe area: content starts below the status bar, the photo shows behind it */
 body{background:#f4f7fd url(assets/bg.png) center top/cover no-repeat}

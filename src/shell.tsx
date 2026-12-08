@@ -7,6 +7,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { identifyUser, resetUser } from './posthog';
 import { lazy, Suspense } from 'react';
 
+const UtDiag = import.meta.env.VITE_UT_MODE === '1' ? lazy(() => import('./ut/Diag').then(m => ({ default: m.UtDiag }))) : null;
 // UT 배포(VITE_UT_MODE=1)에서만 UT 패널과 수집 코드를 불러온다. 일반 배포에는 들어가지 않는다.
 const UtHost = import.meta.env.VITE_UT_MODE === '1' ? lazy(() => import('./ut/UtHost').then(m => ({ default: m.UtHost }))) : null;
 
@@ -88,6 +89,7 @@ function App() {
     <>
       <iframe className="app-frame" ref={frame} title="Plotto" src={initial} allow="microphone; camera; autoplay" style={box ? { top: box.top, height: box.height, bottom: 'auto' } : undefined} />
       {UtHost && <ErrorBoundary label="ut"><Suspense fallback={null}><UtHost frame={frame} /></Suspense></ErrorBoundary>}
+      {UtDiag && <ErrorBoundary label="ut-diag"><Suspense fallback={null}><UtDiag frame={frame} /></Suspense></ErrorBoundary>}
       {debug && <div style={{ position: 'fixed', top: 54, left: 8, right: 8, zIndex: 99999, background: '#000c', color: '#9f9', font: '11px/1.4 monospace', padding: 6, pointerEvents: 'none', whiteSpace: 'pre-wrap' }}>{dbg || 'shell: waiting for keyboard'}{'\n'}{dbgFrame || 'screen: no message yet'}</div>}
     </>
   );

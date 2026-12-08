@@ -112,6 +112,12 @@ export function loadState(): UtState {
   return s;
 }
 
+/** 읽기만 한다(상태·주소를 바꾸지 않음): 주소의 링크 키, 없으면 저장된 세션의 링크 키. 진단 패널이 서버에 허용 여부를 물을 때 쓴다. */
+export function peekLinkKey(): string {
+  const url = linkKeyFromUrl(); if (url) return url;
+  try { return (JSON.parse(get(STATE_KEY) || 'null') as UtState | null)?.linkKey || ''; } catch { return ''; }
+}
+
 export function saveState(s: UtState) { set(STATE_KEY, JSON.stringify(s)); }
 
 /** 운영자용: 같은 기기에서 새 참여자로 다시 시작(?ut-reset=1). */
