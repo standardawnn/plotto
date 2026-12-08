@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { SessionSuggestionSheet, slotLabel } from '../../demo/SessionSuggestion'
 import { recordJourney } from '../../journey'
+import { utMark } from '../../ut/mark'
 
 const asset = (name: string) => `/stage3/assets/${name}`
 
@@ -18,6 +19,19 @@ export default function App() {
     const reveal = window.setTimeout(() => setPhase('reveal'), 2850)
     return () => { window.clearTimeout(pull); window.clearTimeout(reveal) }
   }, [])
+
+  // UT 신호(화면 변화 없음): 제안 패널이 실제로 펼쳐져 보이는 동안만 "확인"으로 센다. 화면에 도착했다는 이유만으로는 확인으로 보지 않는다.
+  useEffect(() => {
+    let shown = false
+    const sync = () => {
+      const visible = phase === 'reveal' && !document.hidden
+      if (visible && !shown) { shown = true; utMark('proposal_revealed') }
+      else if (!visible && shown) { shown = false; utMark('proposal_hidden') }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => { document.removeEventListener('visibilitychange', sync); if (shown) utMark('proposal_hidden') }
+  }, [phase])
 
   return (
     <main className={`experience phase-${phase}`} aria-label="Plotto 공동세션 안내">

@@ -35,16 +35,31 @@ const visited = (c: Ctx, test: (k: string) => boolean) => c.log.locs.some(l => t
 const OTHER_AI = ['review', 'target', 'direction'];
 const PROPOSAL = 'ai:market:proposal';       // 경로 A: 브리핑 > AI 대화(AI 서비스 시장 현황 분석)에서 열리는 제안 시트
 const PROPOSAL_FLOW = 'flow:proposal';       // 경로 B: 프로젝트 화면 > AI 개입 > 공동세션 제안(같은 제안 내용, 별도 화면)
-const isProposal = (k: string) => k === PROPOSAL || k === PROPOSAL_FLOW;
 const VIEW_MS = 3000;
 
-/** 제안 시트를 열어 둔 가장 긴 연속 시간(ms). 시트를 연 뒤 다음 위치로 바뀐 시각(없으면 지금)까지. */
+/** 경로 A: 제안 시트를 열어 둔 가장 긴 연속 시간(ms). 시트를 연 뒤 다음 위치로 바뀐 시각(없으면 지금)까지. */
 function proposalDwell(c: Ctx): number {
   let best = 0;
   const l = c.log.locs;
-  for (let i = 0; i < l.length; i++) if (isProposal(l[i].k)) {
+  for (let i = 0; i < l.length; i++) if (l[i].k === PROPOSAL) {
     const end = i + 1 < l.length ? Date.parse(l[i + 1].at) : c.now;
     best = Math.max(best, end - Date.parse(l[i].at));
+  }
+  return best;
+}
+
+/** 경로 B: 제안 패널이 실제로 펼쳐져 보인 가장 긴 연속 시간(ms). 앱이 보낸 proposal_revealed 신호부터 proposal_hidden·화면 이동·지금 중 먼저 오는 때까지.
+ *  화면에 도착했거나 자동으로 이동해 왔더라도 패널이 펼쳐지기 전·닫은 뒤·탭이 가려진 동안은 세지 않는다. */
+function flowDwell(c: Ctx): number {
+  let best = 0;
+  const { marks, locs } = c.log;
+  for (let i = 0; i < marks.length; i++) {
+    if (marks[i].name !== 'proposal_revealed') continue;
+    const start = Date.parse(marks[i].at);
+    const hide = marks.slice(i + 1).find(m => m.name === 'proposal_hidden');
+    const left = locs.find(l => Date.parse(l.at) > start && l.k !== PROPOSAL_FLOW);
+    const ends = [hide ? Date.parse(hide.at) : c.now, left ? Date.parse(left.at) : c.now, c.now];
+    best = Math.max(best, Math.min(...ends) - start);
   }
   return best;
 }
@@ -80,17 +95,19 @@ export function evaluate(goal: GoalId, c: Ctx): Evaluation {
       return { met: ok, parts: { report_opened: ok }, facts: [`'AI 서비스 시장 현황 분석' 대화 열기: ${ok ? '예' : '아니오'}`], detail: { via: log.marks.some(m => m.name === 'ai_task_opened') ? 'ai_chat' : 'location' } };
     }
     case 'support_found': {
-      // 경로 A 는 앱이 저장하는 제안 상태(sessionProposed)와 시트 열림을 함께 요구한다. 경로 B 의 화면은 제안 화면 자체이므로 화면 도착으로 인정한다
-      // (이 화면은 제안 상태를 저장하지 않는다). 어느 쪽이든 제안 화면을 3초 이상 보고 있어야 확인으로 본다.
+      // 경로 A 는 앱이 저장하는 제안 상태(sessionProposed)와 시트 열림을 함께 요구한다. 경로 B 의 화면은 제안 화면 자체라 제안 상태를 저장하지 않는다.
+      // 대신 앱이 보내는 proposal_revealed(패널이 실제로 펼쳐짐) 신호를 요구한다. 어느 쪽이든 제안을 3초 이상 보고 있어야 확인으로 본다.
       const viaChat = s.sessionProposed && visited(c, k => k === PROPOSAL);
-      const viaFlow = visited(c, k => k === PROPOSAL_FLOW);
+      // 경로 B 는 제안 패널이 실제로 펼쳐진(proposal_revealed) 뒤에만 발견으로 인정한다. 자동 이동으로 도착만 한 것은 발견이 아니다.
+      const viaFlow = visited(c, k => k === PROPOSAL_FLOW) && log.marks.some(m => m.name === 'proposal_revealed');
       const opened = viaChat || viaFlow;
-      const viewed = opened && proposalDwell(c) >= VIEW_MS;
+      const dwellA = viaChat ? proposalDwell(c) : 0, dwellB = viaFlow ? flowDwell(c) : 0;
+      const viewed = Math.max(dwellA, dwellB) >= VIEW_MS;
       return {
         met: opened && viewed,
         parts: { support_discovered: opened, support_viewed: viewed },
         facts: [`AI 대화가 공동세션 제안에 도달: ${s.sessionProposed ? '예' : '아니오'}`, `제안 시트를 직접 열어 확인: ${opened ? '예' : '아니오'}`, `제안 시트를 3초 이상 확인: ${viewed ? '예' : '아니오'}`],
-        detail: { proposed: s.sessionProposed, sheet_opened: opened, dwell_ms: proposalDwell(c), route: viaChat ? 'ai_chat' : viaFlow ? 'project_ai_intervention' : null },
+        detail: { proposed: s.sessionProposed, sheet_opened: opened, dwell_ms: Math.max(dwellA, dwellB), route: viaChat ? 'ai_chat' : viaFlow ? 'project_ai_intervention' : null },
       };
     }
     case 'session_booked_and_entered': {

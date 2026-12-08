@@ -14,7 +14,7 @@
     "check:demo": "node scripts/check-demo.mjs",
     "ut:dev": "tsx scripts/ut-dev-server.ts",
     "build:ut": "VITE_UT_MODE=1 vite build",
-    "check:ut": "tsx scripts/check-ut-tasks.ts"
+    "check:ut": "tsx scripts/check-ut-tasks.ts && tsx scripts/check-ut-proposal-judge.ts"
   },
   "dependencies": {
     "docx": "^9.5.1",

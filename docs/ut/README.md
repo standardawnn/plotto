@@ -248,3 +248,37 @@ npm run ut:dev       # http://localhost:4180/?k=local-key , /admin (비밀번호
 - `UT_LINK_KEYS` 에서 `:development` 로 지정한 링크 키(`/?k=<키>`)로 접속했을 때만 화면 왼쪽 위에 `DIAG <빌드>` 버튼이 나타납니다. 연구·파일럿 링크에서는 그려지지 않고, 서버(`/api/ut/verify` 의 `diag`)가 true/false 만 답합니다.
 - 패널: 셸·iframe 의 innerHeight / clientHeight / visualViewport / safe-area / 단위별(vh·svh·lvh·dvh) 실제 px, 앱 화면 아래 끝 좌표, 하단 CTA 위치와 가려짐 여부, 보이는 영역을 넘는 고정 요소, 주소창·도구막대 변화 기록. `복사` 로 텍스트를 가져갈 수 있고, `경계선 켜기` 로 앱 화면 끝(빨강)과 보이는 영역 끝(파랑)을 그립니다.
 - 앱 화면 높이는 `index.html` 이 계산한 `--app-h`(px)를 씁니다. 홈 화면 앱(독립 실행)만 `100lvh` 입니다.
+
+
+## 태스크 전환: 하나의 업무 시나리오로 이어서 진행
+
+UT 는 한 사람이 업무를 이어서 하는 하나의 시나리오다. 태스크가 바뀌어도 앱 화면·스크롤·열어 둔 문서·검토 상태·AI 대화·업무 완료 상태를 지우거나 다시 쓰지 않고 안내 문항만 바꾼다(`src/ut/startState.ts`, `UtHost.startTask`).
+
+| 전환 | 방식 | 앱 상태 |
+|---|---|---|
+| (준비) → T01 | strict | 홈에서 시작. 검토 기록이 남아 있으면 시작 상태로 복구 |
+| T01 → T02 | continue | 열어 둔 기획안 비교 화면·검토 상태 그대로 (앱의 "저장하기"는 검토를 덜 해도 눌린다) |
+| T02 → T03 | continue | 공유를 마친 화면 그대로. 사용자가 직접 중단된 보고서 작업을 찾는다 |
+| T03 → T04 | continue | 열어 둔 AI 서비스 시장 현황 분석 대화 그대로 |
+| T04 → T05 | scenario | 공동세션이 끝나고 업무를 다시 시작하는 상황. 세션 종료 상태 하나만 가정하고 홈에서 시작 |
+
+- **앞 태스크를 실패·일부만 해도** 다음 태스크를 그대로 수행할 수 있어 상태를 만들어 주지 않는다. 사용자가 하지 않은 행동(검토·저장·공유·제안·예약)을 대신 하지 않는다.
+- **T05 의 세션 종료**: 이미 세션을 마쳐 앱이 종료를 기록했으면 아무것도 만들지 않고 홈만 연다. 아직이면 `sessionFinished` 하나만 쓰고(주제·시간은 사용자가 정한 값 유지, 비어 있으면 기본값), `ut_state_reset`(`reason: scenario_transition`, `forced: true`, `simulated: [...]`)로 기록한다.
+- **다시 시도**: 시작 상태를 통째로 복구한다(공정한 재시도, `reason: retry`).
+- **이어받은 화면은 방문으로 세지 않는다**: 앞 태스크에서 열어 둔 화면(예: AI 제안 시트)이 새 태스크 시작 시 떠 있어도 `ut_location` 에 `carried: true` 로만 남고 판정 근거(위치 기록)에는 들어가지 않는다.
+- **이벤트**: `ut_task_started` 에 `start_mode`(strict/continue/scenario/retry), `carried_loc`, `simulated`, `kept`(이어받은 앱 상태 요약)가 들어간다.
+- **잘못된 경로 복구**: 태스크 중 앱 화면이 `mobile.html` 이 아닌 곳(온보딩·빈 화면 등)에 4초 넘게 머물면 홈으로 복귀하고 `ut_state_reset`(`reason: route_recovery`, `forced: false`)로 남긴다.
+- 확인: `scripts/e2e/continuity_run.py [normal|fail|exit]` (최초 접속 → 설문까지 한 세션, 전환 전후 iframe reload·주소·검토 상태 비교), `scripts/e2e/reconnect_run.py` (새로고침·새 탭 재접속·잘못된 경로).
+
+
+## T04 경로 B(프로젝트 > 이어서 하기 > AI 개입 > 공동세션 제안) 응답·확인 규칙
+
+- **진행 상태는 전송 시각 기준으로 저장**한다(`sessionStorage plotto-intervention-progress-v1`: `sentAt`, `navigatedAt`). 화면은 타이머가 아니라 `지금 − sentAt` 으로 만들어서,
+  응답 도중 나갔다 들어와도 처음부터 다시 재생하지 않고 나가 있던 시간만큼 이어서 보인다.
+- 연출 시간: 질문 입력 약 0.9초 + 분석 1.0초 + 답변 약 1.2초 + 추천 0.3초 + 말풍선 2개(0.9초 간격) + 이동 대기 1.0초 = 전송 후 약 5.3초(이전 약 14초).
+- 응답을 만드는 동안 입력창·보내기·음성 버튼이 잠기고 "AI가 응답하는 중이에요..." 및 단계별 생성 중 문구가 보인다. 전송은 한 번만 처리한다(Enter·연타·키보드 보내기 모두).
+- 제안 화면으로 넘어간 뒤(`navigatedAt`) 다시 들어오면 완성된 대화를 그대로 보여 주고 자동 이동하지 않는다(뒤로가기 갇힘 방지). 직접 이동 버튼 "공동세션 제안 보기"만 있다.
+- **판정**: 경로 B 의 `support_discovered/viewed` 는 제안 패널이 실제로 펼쳐질 때 앱이 보내는 `proposal_revealed` 부터 `proposal_hidden`(패널 닫음·탭 가려짐)·화면 이동까지의 시간으로 센다.
+  화면에 도착했거나 자동으로 이동해 온 것만으로는 발견·확인으로 보지 않는다. 확인: `npm run check:ut`(`scripts/check-ut-proposal-judge.ts`).
+- 브리핑 AI 대화(경로 A)도 응답 중에는 같은 질문을 다시 보내지 못하고, 응답 도중 나갔다 돌아와도 도착한 제안 시트를 한 번 열어 준다(`plotto-ai-proposal-unseen:<task>`).
+- e2e: `python3 scripts/e2e/intervention_run.py`(첫 진입·중복 전송·이탈·재진입·완료 후 재진입·T04 완료→T05).

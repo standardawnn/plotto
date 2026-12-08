@@ -12,6 +12,11 @@ import { utMark } from "../../../ut/mark";
 
 const sparkle = "/assets/briefing/68c56.svg";
 
+// 응답을 만드는 중인 대화(화면 안에서 나갔다 들어와도 이어서 보이고, 같은 질문을 두 번 보내지 못하게 한다).
+const pendingReplies = new Set<string>();
+// 제안이 도착했지만 시트를 아직 보여 주지 못한 대화. 응답 도중 나갔다 돌아와도 제안 시트를 한 번 열어 준다.
+const unseenKey = (taskId: string) => `plotto-ai-proposal-unseen:${taskId}`;
+
 /**
  * Per-task AI chat. UI only: answers come from getAiReply (mockAi.ts).
  * History and stage live in the shared message store, so the same task opened from the dial or from this tab is one conversation.
@@ -21,33 +26,47 @@ export default function AiChat({ taskId, onBack, chrome }: { taskId: string; onB
   const store = useMessageStore();
   const rec = store.ai[taskId];
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => pendingReplies.has(taskId));
   const sheet = useNav<boolean>("aiSheet", false); // history entry: back closes the sheet first
   const setSheet = (open: boolean) => (open ? pushNav({ aiSheet: true }) : appBack(() => setNavHere({ aiSheet: undefined })));
   const end = useRef<HTMLDivElement>(null);
   const kb = useKeyboardInset();
-  const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
   useEffect(() => { utMark("ai_task_opened", { task: taskId }); }, [taskId]); // UT 신호(화면 변화 없음)
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [rec.messages.length, busy, kb]);
 
   const suggestions = suggestionsFor(taskId, rec.stage);
   const send = async () => {
     const t = text.trim();
-    if (!t || busy) return;
+    if (!t || busy || pendingReplies.has(taskId)) return;
+    pendingReplies.add(taskId);
     setText("");
     setBusy(true);
     appendAi(taskId, [newMsg("me", t)]);
-    const [turn] = await Promise.all([getAiReply({ taskId, stage: rec.stage, text: t }), new Promise((r) => setTimeout(r, 1600))]);
-    appendAi(taskId, [newMsg("ai", turn.reply)], { stage: turn.stage, ...(turn.proposeSession ? { proposed: true } : {}) });
-    setBusy(false);
+    let turn: Awaited<ReturnType<typeof getAiReply>>;
+    try {
+      [turn] = await Promise.all([getAiReply({ taskId, stage: rec.stage, text: t }), new Promise((r) => setTimeout(r, 1600))]);
+    } finally { pendingReplies.delete(taskId); }
     if (turn.proposeSession) {
-      // The real proposal moment: update the shared work status, then show the proposal over this chat.
+      // The real proposal moment: update the shared work status. The sheet itself opens from the effect below (once, even if the person left and came back).
       recordSessionProposed();
       recordActivity();
-      setTimeout(() => { if (alive.current) setSheet(true); }, 900);
+      try { sessionStorage.setItem(unseenKey(taskId), "1"); } catch { /* ignore */ }
     }
+    appendAi(taskId, [newMsg("ai", turn.reply)], { stage: turn.stage, ...(turn.proposeSession ? { proposed: true } : {}) });
+    setBusy(false);
   };
+
+  // 응답 도중 나갔다 돌아온 화면은 응답이 끝나면 대기 표시를 거둔다.
+  useEffect(() => { if (busy && !pendingReplies.has(taskId)) setBusy(false); }, [rec.messages.length, busy, taskId]);
+  // 도착한 제안을 아직 보지 못했다면 응답 직후 0.9초 뒤 제안 시트를 한 번 연다.
+  useEffect(() => {
+    if (busy) return;
+    let unseen = false;
+    try { unseen = sessionStorage.getItem(unseenKey(taskId)) === "1"; } catch { /* ignore */ }
+    if (!unseen) return;
+    const timer = setTimeout(() => { try { sessionStorage.removeItem(unseenKey(taskId)); } catch { /* ignore */ } setSheet(true); }, 900);
+    return () => clearTimeout(timer);
+  }, [busy, rec.messages.length, taskId]);
 
   return (
     <>
