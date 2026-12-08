@@ -1,1 +1,24 @@
-<!doctype html><html lang="ko"><head><script src="/recovery.js" data-mode="shell"></script><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/><meta name="theme-color" content="#f4f7fd"/><link rel="manifest" href="/manifest.webmanifest"/><meta name="apple-mobile-web-app-capable" content="yes"/><meta name="mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-title" content="Plotto"/><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/><link rel="apple-touch-icon" href="/icons/v3-apple-touch-icon.png"/><link rel="icon" type="image/png" href="/favicon-192.png"/><style>html,body{overscroll-behavior:none}.app-frame{background:#f4f7fd!important;top:0!important;bottom:auto!important;height:100vh!important;height:100lvh!important}html,body{height:100%;min-height:100lvh}</style><title>Plotto · 통합 프로토타입</title></head><body><div id="root"></div><script type="module" src="/src/shell.tsx"></script></body></html>
+<!doctype html><html lang="ko"><head><script src="/recovery.js" data-mode="shell"></script><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/><meta name="theme-color" content="#f4f7fd"/><link rel="manifest" href="/manifest.webmanifest"/><meta name="apple-mobile-web-app-capable" content="yes"/><meta name="mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-title" content="Plotto"/><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/><link rel="apple-touch-icon" href="/icons/v3-apple-touch-icon.png"/><link rel="icon" type="image/png" href="/favicon-192.png"/><script>/* 앱 화면(iframe) 높이를 '지금 실제로 보이는 높이'(px)로 계산해 --app-h 에 넣는다.
+   CSS 단위(vh·lvh·dvh)는 iPhone Safari 의 주소창·하단 도구막대 상태에 따라 보이는 영역보다 클 수 있어서 쓰지 않는다.
+   innerHeight · documentElement.clientHeight · 화면에 붙인 fixed 상자(top:0;bottom:0) 중 가장 작은 값을 쓰므로 보이는 영역을 넘지 않는다(모자라면 배경색만 보인다).
+   키보드(visualViewport)는 쓰지 않는다: 키보드가 올라와도 화면 크기를 줄이지 않는 기존 동작을 유지한다.
+   홈 화면 앱(독립 실행)은 도구막대가 없으므로 계산하지 않고 CSS 의 100lvh 를 그대로 쓴다. */
+(function(){var de=document.documentElement,st=false;try{st=!!(navigator.standalone||matchMedia('(display-mode: standalone)').matches)}catch(e){}
+if(st){de.setAttribute('data-standalone','');return}
+var probe=null,last=0,raf=0;
+function measure(){var c=[window.innerHeight,de.clientHeight];
+ try{if(!probe){probe=document.createElement('div');probe.style.cssText='position:fixed;left:0;top:0;bottom:0;width:0;visibility:hidden;pointer-events:none';de.appendChild(probe)}c.push(probe.offsetHeight)}catch(e){}
+ c=c.filter(function(n){return n>100});if(!c.length)return;var h=Math.min.apply(null,c);
+ if(Math.abs(h-last)>=1){last=h;de.style.setProperty('--app-h',h+'px')}}
+function sched(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;measure()})}
+measure();
+addEventListener('resize',sched);addEventListener('orientationchange',function(){setTimeout(sched,150);setTimeout(sched,600)});addEventListener('pageshow',sched);
+document.addEventListener('DOMContentLoaded',function(){measure();[100,300,800,1600].forEach(function(t){setTimeout(sched,t)})});
+setInterval(sched,1500);
+})();</script><style>html,body{overscroll-behavior:none}
+/* 앱 화면 높이: JS 가 계산한 --app-h(px) 우선. 계산 전·실패 시에는 100svh(도구막대가 펼쳐진 가장 작은 높이, 넘치지 않음), 구형 iOS 는 100% 로 대신한다.
+   홈 화면 앱(독립 실행)만 기존처럼 100lvh 로 화면 전체를 채운다. 100lvh/100dvh 를 브라우저에서 그대로 믿으면 Safari 에서 하단이 잘릴 수 있다. */
+.app-frame{background:#f4f7fd!important;top:0!important;bottom:auto!important;height:100%!important;height:100svh!important;height:var(--app-h,100%)!important}
+html,body{height:100%;min-height:100%}
+html[data-standalone] .app-frame{height:100vh!important;height:100lvh!important}
+html[data-standalone],html[data-standalone] body{min-height:100lvh}</style><title>Plotto · 통합 프로토타입</title></head><body><div id="root"></div><script type="module" src="/src/shell.tsx"></script></body></html>

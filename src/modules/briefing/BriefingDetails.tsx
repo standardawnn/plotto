@@ -1,5 +1,5 @@
 /* 브리핑 Before / Now / Next 상세. 내용은 모두 scenario.json(briefing·events·files·tasks)에서 온다. */
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { openFile } from "../../demo/useDemo";
 import { Avatar, FileIcon, versionLabel, statusOf, shownName } from "../../demo/DemoUI";
 import { eventsOf, fileById, nameOf, projectOf, taskOf } from "../../demo/demoStore";
@@ -71,7 +71,45 @@ export function BeforeDetail({ s, sc }: { s: number; sc: Scenario }) {
   </Shell>;
 }
 
+/**
+ * NOW 카드 끝 여백. 카드 아래쪽이 가려지는 만큼만 스크롤 끝에 빈 공간을 둬서 마지막 파일·'열기'까지 올려 볼 수 있게 한다.
+ * 가리는 것: ① 셸이 앱 화면을 100lvh 로 열어 브라우저 도구막대가 보일 때 화면 아래로 밀려난 부분,
+ *           ② UT 패널의 떠 있는 파란 버튼(.ut-toggle, UT 배포에만 있음). 모바일에서 접힌 상태는 오른쪽 가장자리의 얇은 탭(너비 ≤ 48px)이라 아래쪽을 가리지 않으므로 제외한다. 둘 다 없으면 0 이라 기존 화면과 같다.
+ */
+function useCoveredBottom(end: RefObject<HTMLDivElement | null>) {
+  const [space, setSpace] = useState(0);
+  useEffect(() => {
+    const measure = () => {
+      const card = end.current?.closest(".bf-card");
+      if (!card) return;
+      let visibleBottom = window.innerHeight;
+      try {
+        const host = window.frameElement as HTMLElement | null;
+        const vv = window.parent !== window ? window.parent.visualViewport : null;
+        if (host && vv) {
+          const top = host.getBoundingClientRect().top;
+          visibleBottom = Math.min(visibleBottom, vv.offsetTop + vv.height - top);
+          const toggle = window.parent.document.querySelector(".ut-toggle")?.getBoundingClientRect();
+          if (toggle && toggle.height && toggle.width > 48) visibleBottom = Math.min(visibleBottom, toggle.top - top - 8);
+        }
+      } catch { /* 다른 출처에서 열린 경우: 앱 화면 기준만 쓴다 */ }
+      const next = Math.max(0, Math.ceil(card.getBoundingClientRect().bottom - visibleBottom));
+      setSpace(prev => (prev === next ? prev : next));
+    };
+    measure();
+    let vv: VisualViewport | null = null;
+    try { vv = window.parent !== window ? window.parent.visualViewport : window.visualViewport; } catch { vv = null; }
+    vv?.addEventListener("resize", measure);
+    window.addEventListener("resize", measure);
+    const settle = window.setTimeout(measure, 600); // 상세 화면이 올라오는 모션(0.45s)이 끝난 뒤 한 번 더
+    return () => { vv?.removeEventListener("resize", measure); window.removeEventListener("resize", measure); clearTimeout(settle); };
+  }, [end]);
+  return space;
+}
+
 export function NowDetail({ s, sc, onCompare }: { s: number; sc: Scenario; onCompare: () => void }) {
+  const end = useRef<HTMLDivElement>(null);
+  const covered = useCoveredBottom(end);
   const d = planDocs(sc);
   const b = sc.briefing;
   if (!d) return <Shell s={s} label="NOW" title="수정 기획안 확인" subtitle=""><p className="bf-missing" role="alert">기획안 V1·V2 데이터를 찾지 못했어요.</p></Shell>;
@@ -91,6 +129,7 @@ export function NowDetail({ s, sc, onCompare }: { s: number; sc: Scenario; onCom
     <button type="button" className="bf-primary" onClick={onCompare}>수정 제안 {headings.length}개 비교하기</button>
     {others.map(e => e && <div key={e.id} className="bf-box"><h3>{nameOf(sc, e.actorId)}님 · {stampOf(e.at)}</h3><p>{e.summary}</p>
       <div className="bf-files">{e.fileIds.map(id => <FileLine key={id} sc={sc} id={id} />)}</div></div>)}
+    <div ref={end} aria-hidden="true" style={{ flex: "none", height: covered, marginTop: -10 /* .bf-body gap 상쇄: 가려지는 부분이 없으면 기존과 같은 높이 */ }} />
   </Shell>;
 }
 

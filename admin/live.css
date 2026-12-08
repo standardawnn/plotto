@@ -1,0 +1,14 @@
+/* 실데이터 연결에 필요한 최소 추가 스타일(기존 백오피스 톤 그대로) */
+.sync{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.sync .chip b{color:#5d6edf}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle;background:#c7cfdb}.dot.active{background:#72c7a4;box-shadow:0 0 0 3px #72c7a433}.dot.idle{background:#f0c36a}.dot.completed{background:#7184f4}.dot.abandoned{background:#e58f8f}
+.badge.warn{background:#fff6e6;color:#c98a1c}.badge.fail{background:#fdeeee;color:#cf6b6b}.badge.info{background:#edf0ff;color:#6378e6}
+.answers{display:grid;gap:10px}.answer{border:1px solid #eef0f6;border-radius:10px;padding:14px}.answer>div{display:flex;gap:8px;align-items:center;font-size:10px;color:#a4adbc;flex-wrap:wrap}.answer p{font-size:12px;color:#5d6a80;line-height:1.7;margin:8px 0 0;white-space:pre-wrap}
+.mini-list{list-style:none;margin:0;padding:0}.mini-list li{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #f2f3f7;font-size:11px;color:#6d7b91}.mini-list li b{color:#4b5870}
+.timeline small .badge{margin-left:4px}.timeline>div{flex-wrap:wrap}.timeline .t-detail{flex-basis:100%;padding:4px 0 0 36px;font-size:10px;color:#9aa6b6;white-space:pre-wrap}
+.drawer a,.panel a{color:#687eea;font-weight:700;text-decoration:none}.login-card label{display:block;font-size:11px;color:#68758b;font-weight:600}
+.meta-box{background:#f7f8fc;border-radius:10px;padding:14px;font-size:11px;line-height:1.7;color:#6d7b91}.meta-box b{color:#4b5870}.meta-box ul{margin:6px 0 0;padding-left:16px}
+td.wrap{white-space:normal;min-width:180px}
+
+.badge.fake{background:#f3e8ff;color:#7a2fc2;border:1px solid #dcc2fb}.timeline-dot.fake{background:#f3e8ff;color:#7a2fc2}
+.evidence{margin:8px 0 0;padding:8px 10px;background:#f7f8fc;border:1px solid #e6e9f2;border-radius:10px;font-size:11px;line-height:1.6;color:#4b5670}
+.evidence ul{margin:0;padding-left:16px}.evidence b{color:#27304a}.t-evidence{flex-basis:100%;padding:0 0 0 36px}

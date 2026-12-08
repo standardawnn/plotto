@@ -5,6 +5,23 @@
   "outputDirectory": "dist",
   "headers": [
     {
+      "source": "/admin(/.*)?",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
+      ]
+    },
+    {
       "source": "/demo/plotto/scenario.json",
       "headers": [
         {
@@ -42,6 +59,24 @@
     },
     {
       "source": "/(responsive.css|host.js)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/(recovery|host|bottom-lift|schedule-pin|extra-screens|scroll-memory)\\.js",
       "headers": [
         {
           "key": "Cache-Control",
@@ -121,5 +156,16 @@
         }
       ]
     }
-  ]
+  ],
+  "rewrites": [
+    {
+      "source": "/admin",
+      "destination": "/admin/index.html"
+    }
+  ],
+  "functions": {
+    "api/**/*.ts": {
+      "maxDuration": 15
+    }
+  }
 }

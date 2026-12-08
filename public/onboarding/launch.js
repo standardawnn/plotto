@@ -1,9 +1,11 @@
 const $=id=>document.getElementById(id);const reduced=matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-document.body.appendChild($('tour')); ['consent','login','signup','name','source','projects','done'].forEach(id=>document.body.appendChild($(id))); /* intro layer: full screen, not inside the scaled phone canvas */
+/* intro layer: full screen, not inside the scaled phone canvas. consent·login·signup·source are created by account.js;
+   skip any screen that is missing so a failed login script cannot stop the whole onboarding */
+['tour','consent','login','signup','name','source','projects','done'].map($).filter(Boolean).forEach(el=>document.body.appendChild(el));
 function satTop(){let p=document.getElementById('sat-probe');if(!p){p=document.createElement('div');p.id='sat-probe';p.style.cssText='position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';document.body.appendChild(p)}return parseFloat(getComputedStyle(p).paddingTop)||0}
 function fit(){const H=(navigator.standalone||matchMedia('(display-mode: standalone)').matches)?Math.max(innerHeight,screen.height):innerHeight;/* fill the real screen: width fits 402 design px, height follows the device */const s=innerWidth<700?innerWidth/402:Math.min(innerWidth/402,H/874);const T=satTop();$('canvas').style.top=T+'px';$('canvas').style.height=(H-T)/s+'px';$('canvas').style.transform=`scale(${s})`;$('canvas').style.left=(innerWidth-402*s)/2+'px';}let fitQ=0;addEventListener('resize',()=>{if(fitQ)return;fitQ=requestAnimationFrame(()=>{fitQ=0;fit();});});fit();document.body.dataset.page='launcher';
-let current='launcher',timer,tourReady=false,splashElapsed=false,preloaded=false,assetsReady=false,iframeReady=false;
+let current='launcher',timer,tourReady=false,splashElapsed=false,assetsReady=false;
 /* ONB_FILES: every onboarding file is fetched BEFORE the tour is shown, so nothing loads while the visitor looks at it */
 const ONB_FILES=["/onboarding/assets/01_card_color1.png", "/onboarding/assets/01_card_color2.png", "/onboarding/assets/01_card_gray.png", "/onboarding/assets/01_mascot.png", "/onboarding/assets/01_ring.png", "/onboarding/assets/02_card_back.png", "/onboarding/assets/02_card_back_canvas.png", "/onboarding/assets/02_card_front.png", "/onboarding/assets/02_card_front_canvas.png", "/onboarding/assets/02_card_middle.png", "/onboarding/assets/02_card_middle_canvas.png", "/onboarding/assets/02_decorations.png", "/onboarding/assets/02_decorations_canvas.png", "/onboarding/assets/02_mascot.png", "/onboarding/assets/02_mascot_canvas.png", "/onboarding/assets/02_preview_transparency.png", "/onboarding/assets/02_preview_white.png", "/onboarding/assets/02_wand.png", "/onboarding/assets/02_wand_canvas.png", "/onboarding/assets/03_connection_lines.png", "/onboarding/assets/03_connection_lines_canvas.png", "/onboarding/assets/03_mascot.png", "/onboarding/assets/03_mascot_canvas.png", "/onboarding/assets/03_preview_transparency.png", "/onboarding/assets/03_preview_white.png", "/onboarding/assets/03_profile_left.png", "/onboarding/assets/03_profile_left_canvas.png", "/onboarding/assets/03_profile_right.png", "/onboarding/assets/03_profile_right_canvas.png", "/onboarding/assets/03_session_card.png", "/onboarding/assets/03_session_card_canvas.png", "/onboarding/assets/bg.png", "/onboarding/assets/build/01_card_color1_t.png", "/onboarding/assets/build/01_card_color2_t.png", "/onboarding/assets/build/01_card_gray_t.png", "/onboarding/assets/build/01_card_violet_t.png", "/onboarding/assets/build/01_eye_0.png", "/onboarding/assets/build/01_eye_1.png", "/onboarding/assets/build/01_mascot_base.png", "/onboarding/assets/build/02_arrow.png", "/onboarding/assets/build/02_card_base.png", "/onboarding/assets/build/02_eye_0.png", "/onboarding/assets/build/02_eye_1.png", "/onboarding/assets/build/02_mascot_base.png", "/onboarding/assets/build/02_panel_blue.png", "/onboarding/assets/build/02_panel_lavender.png", "/onboarding/assets/build/03_profile_left_clean.png", "/onboarding/assets/build/03_profile_right_clean.png", "/onboarding/assets/build/03_session_card_clean.png", "/onboarding/assets/build/03_static.png", "/onboarding/assets/build/meta.js", "/onboarding/assets/build/meta.json", "/onboarding/index.html", "/onboarding/korean.css", "/onboarding/launch.css", "/onboarding/launch.html", "/onboarding/launch.js", "/onboarding/onboarding.css", "/onboarding/onboarding.js", "/onboarding/tools/prep_assets.py", "/onboarding/tools/render.py", "/onboarding/ui/app-icon.png", "/onboarding/ui/character.png", "/onboarding/ui/home.png", "/onboarding/ui/levels.svg", "/onboarding/ui/logo-black.svg", "/onboarding/ui/logo-gray.svg", "/onboarding/ui/logo-small-blue.svg", "/onboarding/ui/logo.svg", "/onboarding/ui/mask.png", "/onboarding/ui/messages.png", "/onboarding/ui/music.png", "/onboarding/ui/phone.png", "/onboarding/ui/safari.png", "/onboarding/ui/settings.png", "/onboarding/ui/splash-body.png", "/onboarding/ui/splash-tail-back.png", "/onboarding/ui/splash-tail-front.png", "/onboarding/ui/splash.png", "/onboarding/ui/wallpaper.png"];
 (function(){
@@ -19,12 +21,14 @@ const ONB_FILES=["/onboarding/assets/01_card_color1.png", "/onboarding/assets/01
 })();
 function enterTour(){if(current==='splash'&&tourReady&&splashElapsed&&assetsReady){show('tour');$('tour').contentWindow.postMessage({type:'plotto:start'},location.origin);}}
 function show(id){clearTimeout(timer);$(current).getAnimations().forEach(a=>a.cancel());$(current).hidden=true;$(id).getAnimations().forEach(a=>a.cancel());$(id).hidden=false;current=id;document.body.dataset.page=id;try{sessionStorage.setItem('plotto-launch-page',id);}catch(e){}if(!reduced)$(id).animate([{opacity:0},{opacity:1}],{duration:380,easing:'cubic-bezier(.22,1,.36,1)'});}
-$('open').onclick=()=>{if(current!=='launcher')return;show('splash');splashElapsed=false;if(!preloaded){tourReady=false;$('tour').src='index.html';}timer=setTimeout(()=>{splashElapsed=true;enterTour();},reduced?300:2400);};
-addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==$('tour').contentWindow)return;if(e.data?.type==='plotto:ready'){tourReady=true;enterTour();}if(e.data?.type==='plotto:name'){show('consent');}});
+$('open').onclick=()=>{if(current!=='launcher')return;show('splash');splashElapsed=false;tourReady=false;$('tour').src='index.html';timer=setTimeout(()=>{splashElapsed=true;enterTour();},reduced?300:2400);};
+addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==$('tour').contentWindow)return;if(e.data?.type==='plotto:ready'){tourReady=true;enterTour();}if(e.data?.type==='plotto:name'){if(typeof afterTour==='function')afterTour();else show('login');}});
 $('name-back').onclick=()=>show('login');$('nickname').oninput=()=>{$('name-next').disabled=!$('nickname').value.trim();};
-$('name-form').onsubmit=e=>{e.preventDefault();const name=$('nickname').value.trim();if(!name)return;try{localStorage.setItem('plotto-nickname',name);}catch{}document.getElementById("done-name").textContent=name;$('projects').querySelector('h1').innerHTML='<span id="projects-name"></span>님을 위한<br>예시 프로젝트를 준비했어요.';$('projects-name').textContent=name;show('source');};
-$('projects-next').onclick=()=>{try{localStorage.setItem('plotto-projects',JSON.stringify([...document.querySelectorAll('.project-choice[aria-pressed="true"]')].map(b=>b.dataset.name)));}catch{}show('done');if(reduced){$('spin').hidden=true;$('spin-fallback').hidden=false;$('spin-fallback').src='spin/spin.html?alpha&record';$('spin-fallback').onload=()=>{const w=$('spin-fallback').contentWindow;w.PlottoSpin.ready.then(()=>w.PlottoSpin.renderAt(3));};}else { const v=$('spin'); if (v.play) v.play().catch(()=>{$('spin').hidden=true;$('spin-fallback').hidden=false;$('spin-fallback').src='spin/spin.html?alpha';}); }};
-$('start').onclick=()=>{
+$('name-form').onsubmit=e=>{e.preventDefault();const name=$('nickname').value.trim();if(!name)return;try{localStorage.setItem('plotto-nickname',name);}catch{}saveOnboarding({step:'source',name});document.getElementById("done-name").textContent=name;$('projects').querySelector('h1').innerHTML='<span id="projects-name"></span>님을 위한<br>예시 프로젝트를 준비했어요.';$('projects-name').textContent=name;show('source');};
+$('projects-next').onclick=()=>{try{localStorage.setItem('plotto-projects',JSON.stringify([...document.querySelectorAll('.project-choice[aria-pressed="true"]')].map(b=>b.dataset.name)));}catch{}saveOnboarding({step:'done'});show('done');if(reduced){$('spin').hidden=true;$('spin-fallback').hidden=false;$('spin-fallback').src='spin/spin.html?alpha&record';$('spin-fallback').onload=()=>{const w=$('spin-fallback').contentWindow;w.PlottoSpin.ready.then(()=>w.PlottoSpin.renderAt(3));};}else { const v=$('spin'); if (v.play) v.play().catch(()=>{$('spin').hidden=true;$('spin-fallback').hidden=false;$('spin-fallback').src='spin/spin.html?alpha';}); }};
+$('start').onclick=async()=>{
+  /* the onboarding is complete: save it first so the next login goes straight to the app home */
+  await saveOnboarding({step:'done',done:true},3000);
   /* onboarding is finished: remember the app route first, so if iPhone reloads the page during the switch it opens the app home, not the first onboarding screen */
   const route='flow=briefing&entry=';
   try{sessionStorage.setItem('plotto-route',route);}catch(e){}
@@ -46,10 +50,14 @@ $('projects-back').onclick=()=>show('source');
 if (/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)) {
   const v=document.getElementById('spin'); const im=document.createElement('img'); im.id='spin'; im.alt=''; if (v) v.replaceWith(im); /* decode the big animation only once the done page is shown (iOS memory) */ const loadSpin=()=>{ if(document.body.dataset.page==='done'&&!im.src){im.src='spin.png';} }; new MutationObserver(loadSpin).observe(document.body,{attributes:true,attributeFilter:['data-page']}); loadSpin();
 }
-/* Resume on the name or project step after a reload instead of restarting the splash. */
-/* no resume: always start from the first screen */try{sessionStorage.removeItem('plotto-launch-page');sessionStorage.removeItem('plotto-tour-step');localStorage.removeItem('plotto-ss-plotto-launch-page');localStorage.removeItem('plotto-ss-plotto-tour-step');}catch(e){}
+/* no resume: always start from the first screen (after a Kakao login, account-session.js moves on to the name step) */try{sessionStorage.removeItem('plotto-launch-page');sessionStorage.removeItem('plotto-tour-step');localStorage.removeItem('plotto-ss-plotto-launch-page');localStorage.removeItem('plotto-ss-plotto-tour-step');}catch(e){}
 /* no fake iPhone home screen: go straight into the app splash */
-if(current==='launcher'){try{$('open').click();}catch(e){}}
+/* back from Kakao login: don't start the splash/tour (it would cover the result). Stay on the login screen while
+   account-session.js checks the session; the tour still loads in the background for the back button. */
+if(current==='launcher'){
+  if(window.PLOTTO_AUTH_RETURN){$('tour').src='index.html';show('login');}
+  else{try{$('open').click();}catch(e){}}
+}
 
 /* Warm the browser cache for the home screen while the visitor is still on onboarding (no decoding, so no extra memory). */
 (function(){
@@ -81,4 +89,30 @@ if(current==='launcher'){try{$('open').click();}catch(e){}}
     var now=Date.now(); n=now-t0<1500?n+1:1; t0=now;
     if(n>=5){n=0;var d=document.createElement('pre');d.style.cssText='position:fixed;inset:0;z-index:9999;margin:0;padding:50px 12px 12px;background:#000d;color:#9f9;font:11px/1.4 monospace;white-space:pre-wrap;overflow:auto';d.textContent=get().join('\n');d.onclick=function(){d.remove()};document.body.appendChild(d)}
   });
+})();
+
+/* home for a user who already finished consent and onboarding (used after login, account.js) */
+window.PLOTTO_GO_HOME=()=>{try{sessionStorage.setItem('plotto-route','flow=briefing&entry=');}catch(e){}location.replace('../mobile.html?flow=briefing');};
+/* merge: onboarding pages are history entries (history.state.onbStack = pages up to this one), so the back
+   buttons and the browser back always go to the page the person actually came from. A back button that shows the
+   previous page goes back in history instead of adding an entry. On "시작하기" the onboarding entries are rewound
+   first, so back from the app home does not land in the middle of the onboarding again. */
+(function(){
+  const PAGES=['tour','consent','login','signup','name','source','projects','done'];
+  const raw=show;let applying=false,finishing=false;const BASE=history.length;
+  const stackOf=()=>(history.state&&history.state.onbStack)||[current];
+  show=function(id){
+    if(applying||!PAGES.includes(id)||!PAGES.includes(current))return raw(id);
+    if(id===current)return;
+    const st=stackOf();
+    if(st.length>=2&&st[st.length-2]===id){history.back();return;}
+    raw(id);try{history.pushState({onbStack:st.concat(id)},'');}catch(e){}
+  };
+  const start=$('start').onclick;
+  addEventListener('popstate',()=>{
+    if(finishing){start();return;}
+    const st=history.state&&history.state.onbStack;const id=st?st[st.length-1]:'tour';
+    if(PAGES.includes(current)&&id!==current){applying=true;raw(id);applying=false;}
+  });
+  $('start').onclick=()=>{const n=history.length-BASE;if(n>0&&!finishing){finishing=true;history.go(-n);setTimeout(()=>{if(finishing)start();},800);}else start();};
 })();

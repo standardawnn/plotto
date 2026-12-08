@@ -225,7 +225,7 @@
     var bgLayer = document.createElement('div');
     bgLayer.id = 'plotto-bg';
     bgLayer.setAttribute('aria-hidden', 'true');
-    bgLayer.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:0;pointer-events:none;background:#c3c2fe url(/onboarding/assets/bg.png) center top/cover no-repeat';
+    bgLayer.style.cssText = 'position:fixed;left:0;top:0;bottom:0;width:100%;z-index:0;pointer-events:none;background:#c3c2fe url(/onboarding/assets/bg.png) center top/cover no-repeat';
     var mountBand = function () { /* no photo layer: screens keep their own background colours */ };
     var mountBand0 = function () { if (document.body && !band.parentNode) document.body.appendChild(band); };
     var satProbe = document.createElement('div'); satProbe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';

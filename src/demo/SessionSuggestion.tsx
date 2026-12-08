@@ -1,6 +1,7 @@
 /* 공동세션 제안 시트: 참여자 · 제안 이유 · 근거 자료 · 안건 · 초대 문안 · 후보 시간.
    이번 로컬 데모의 응답은 mockSuggestions 에서 읽고(demoStore.suggestionsFor), 사용자가 '확정'해야 기록이 생긴다. */
 import { useEffect, useRef, useState } from "react";
+import { captureEvent, logAppOutcome } from "../posthog";
 import { openFile, useDemo } from "./useDemo";
 import { Avatar, DemoGate, FileRow } from "./DemoUI";
 import { confirmSession, eventsOf, fileById, nameOf, projectOf, roleOf, sessionsOf, suggestionsFor, type SessionRecord } from "./demoStore";
@@ -44,6 +45,15 @@ function Body({ s, projectId, onClose, onConfirmed }: { s: Scenario; projectId: 
     const r = confirmSession(s, { ...base, agenda, inviteDraft: invite });
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
+    if (!r.duplicate) {
+      const attributes = {
+        participant_count: r.value.participantIds.length,
+        agenda_count: r.value.agenda.length,
+        has_confirmed_slot: r.value.slot !== null,
+      };
+      captureEvent("session_suggestion_confirmed", attributes);
+      logAppOutcome("session suggestion confirmed", attributes);
+    }
     onConfirmed(r.value);
   };
   return <>
