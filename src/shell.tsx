@@ -17,8 +17,11 @@ const UtHost = import.meta.env.VITE_UT_MODE === '1' ? lazy(() => import('./ut/Ut
 /** UT 상태가 없거나 아직 동의·안내 단계인지(UtHost 의 store 와 같은 저장 키). */
 function utNotStarted(): boolean {
   try {
-    const s = JSON.parse(localStorage.getItem('ut.plotto.state.v2') || 'null') as { phase?: string } | null;
-    return !s || s.phase === 'consent' || s.phase === 'intro' || new URLSearchParams(location.search).has('ut-reset');
+    const s = JSON.parse(localStorage.getItem('ut.plotto.state.v2') || 'null') as { phase?: string; utSessionId?: string; linkKey?: string } | null;
+    const q = new URLSearchParams(location.search), urlKey = q.get('k') || q.get('ut');
+    // 새 링크 키로 들어오면 UtHost 가 새 세션(동의부터)으로 시작한다(store.ts loadState 와 같은 기준)
+    if (!s || !s.utSessionId || q.has('ut-reset') || (urlKey && s.linkKey && urlKey !== s.linkKey)) return true;
+    return s.phase === 'consent' || s.phase === 'intro';
   } catch { return false; }
 }
 let deferredSrc: string | null = null;
