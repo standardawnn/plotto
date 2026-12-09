@@ -71,6 +71,16 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const [ut, setUt] = useState<UtState>(initial);
   const utRef = useRef(ut);
   const [open, setOpen] = useState(true);
+  // 패널을 접으면 참여자가 다시 열 수 있다는 걸 놓치기 쉬워서(UT 관찰), 접은 직후 몇 초간 탭 옆에 안내를 띄우고 탭을 강조한다(처음 3번만).
+  const [nudge, setNudge] = useState(false);
+  const nudgeCount = useRef(0);
+  useEffect(() => {
+    if (open) { setNudge(false); return; }
+    if (nudgeCount.current >= 3) return;
+    nudgeCount.current += 1; setNudge(true);
+    const id = window.setTimeout(() => setNudge(false), 5000);
+    return () => clearTimeout(id);
+  }, [open]);
   const [draft, setDraftState] = useState<Draft>({ difficulty: null, answer: '' });
   const [survey, setSurveyState] = useState<Record<string, string | number>>(initial.surveyDraft ?? {});
   const [hintOpen, setHintOpen] = useState(false);
@@ -109,7 +119,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     if (!d.moved && Math.abs(e.clientY - d.y) < 12) return;
     if (!d.moved) { d.moved = true; e.currentTarget.setPointerCapture?.(e.pointerId); }
     const vh = window.visualViewport?.height ?? innerHeight;
-    const y = Math.max(8, Math.min(vh - 80, d.top + e.clientY - d.y));
+    const y = Math.max(8, Math.min(vh - 110, d.top + e.clientY - d.y));
     document.documentElement.style.setProperty('--ut-tab-y', `${Math.round(y)}px`);
   };
   // 탭 판정은 pointerup에서 직접 한다. 폭이 좁은 가장자리 탭은 손가락이 조금만 옆으로 밀려도 브라우저(iOS)가 click을 취소해서
@@ -644,8 +654,9 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const attemptNo = task ? ut.attempts[task.id] ?? 1 : 1;
   const heading = ut.phase === 'survey' ? '설문' : ut.phase === 'verify' ? '저장 확인' : ut.phase === 'prep' ? '준비 단계' : ut.mode === 'task' ? `태스크 ${count}` : '자유 사용';
   return <aside className="ut-quest" aria-label="테스트 태스크">
-    <button ref={tabRef} className="ut-toggle" data-open={open ? '1' : '0'} onClick={() => { if (drag.current?.moved || Date.now() - tapAt.current < 700) return; togglePanel(); }} onPointerDown={tabDown} onPointerMove={tabMove} onPointerUp={tabUp} onPointerCancel={tabUp} aria-expanded={open} aria-label={`${heading} ${open ? '안내 접기' : '안내 펼치기'}`}>
-      <span className="ut-long">{heading} {open ? '×' : '⌃'}</span><span className="ut-short" aria-hidden="true">{count || heading.slice(0, 2)}</span></button>
+    <button ref={tabRef} className="ut-toggle" data-open={open ? '1' : '0'} data-nudge={nudge ? '1' : '0'} onClick={() => { if (drag.current?.moved || Date.now() - tapAt.current < 700) return; togglePanel(); }} onPointerDown={tabDown} onPointerMove={tabMove} onPointerUp={tabUp} onPointerCancel={tabUp} aria-expanded={open} aria-label={`${heading} ${open ? '안내 접기' : '안내 펼치기'}`}>
+      <span className="ut-long">{heading} {open ? '×' : '⌃'}</span><span className="ut-short" aria-hidden="true">{count ? `태스크 ${count}` : heading.slice(0, 4)}</span></button>
+    {!open && nudge && <div className="ut-tab-hint" aria-hidden="true">여기를 누르면 태스크를 다시 볼 수 있어요</div>}
     {open && <section className="ut-card">
       <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.phase === 'verify' ? '응답 저장 확인' : ut.phase === 'prep' ? '앱 준비 (결과에 포함되지 않아요)' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
 
