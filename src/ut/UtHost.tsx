@@ -86,6 +86,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   // ---- 모바일 오버레이 배치: 접은 태스크 알림은 오른쪽 가장자리 탭으로 두고(앱 터치 영역 확보), 키보드가 올라오면 보이는 영역 안에서만 배치한다 ----
   const tabRef = useRef<HTMLButtonElement | null>(null);
   const drag = useRef<{ y: number; top: number; moved: boolean } | null>(null);
+  const tapAt = useRef(0); // 탭(포인터)으로 이미 열고 닫았으면 뒤따르는 click은 무시한다
   useEffect(() => {
     const root = document.documentElement;
     const vv = window.visualViewport;
@@ -105,14 +106,17 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   };
   const tabMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const d = drag.current; if (!d) return;
-    if (!d.moved && Math.abs(e.clientY - d.y) < 8) return;
+    if (!d.moved && Math.abs(e.clientY - d.y) < 12) return;
     if (!d.moved) { d.moved = true; e.currentTarget.setPointerCapture?.(e.pointerId); }
     const vh = window.visualViewport?.height ?? innerHeight;
     const y = Math.max(8, Math.min(vh - 80, d.top + e.clientY - d.y));
     document.documentElement.style.setProperty('--ut-tab-y', `${Math.round(y)}px`);
   };
-  const tabUp = () => {
+  // 탭 판정은 pointerup에서 직접 한다. 폭이 좁은 가장자리 탭은 손가락이 조금만 옆으로 밀려도 브라우저(iOS)가 click을 취소해서
+  // '눌러도 안 열리는' 경우가 있었다. 드래그(세로 12px 이상)가 아니면 여기서 바로 열고 닫는다.
+  const tabUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     const d = drag.current; drag.current = null;
+    if (d && !d.moved && e.type === 'pointerup' && e.pointerType !== 'mouse') { tapAt.current = Date.now(); togglePanel(); }
     if (d?.moved) { try { localStorage.setItem('ut_tab_y', String(parseInt(getComputedStyle(document.documentElement).getPropertyValue('--ut-tab-y')) || 0)); } catch { /* ignore */ } }
   };
   const [prepReady, setPrepReady] = useState(!!initial.prepDone);
@@ -627,7 +631,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
   const attemptNo = task ? ut.attempts[task.id] ?? 1 : 1;
   const heading = ut.phase === 'survey' ? '설문' : ut.phase === 'verify' ? '저장 확인' : ut.phase === 'prep' ? '준비 단계' : ut.mode === 'task' ? `태스크 ${count}` : '자유 사용';
   return <aside className="ut-quest" aria-label="테스트 태스크">
-    <button ref={tabRef} className="ut-toggle" data-open={open ? '1' : '0'} onClick={() => { if (drag.current?.moved) return; togglePanel(); }} onPointerDown={tabDown} onPointerMove={tabMove} onPointerUp={tabUp} onPointerCancel={tabUp} aria-expanded={open} aria-label={`${heading} ${open ? '안내 접기' : '안내 펼치기'}`}>
+    <button ref={tabRef} className="ut-toggle" data-open={open ? '1' : '0'} onClick={() => { if (drag.current?.moved || Date.now() - tapAt.current < 700) return; togglePanel(); }} onPointerDown={tabDown} onPointerMove={tabMove} onPointerUp={tabUp} onPointerCancel={tabUp} aria-expanded={open} aria-label={`${heading} ${open ? '안내 접기' : '안내 펼치기'}`}>
       <span className="ut-long">{heading} {open ? '×' : '⌃'}</span><span className="ut-short" aria-hidden="true">{count || heading.slice(0, 2)}</span></button>
     {open && <section className="ut-card">
       <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.phase === 'verify' ? '응답 저장 확인' : ut.phase === 'prep' ? '앱 준비 (결과에 포함되지 않아요)' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
