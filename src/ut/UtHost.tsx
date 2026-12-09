@@ -458,9 +458,22 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     emit('ut_started', { mode, tasks: mode === 'task' ? UT_TASKS.map(t => `${t.id}@v${t.version}`) : [] });
     if (mode === 'free') { update(s => ({ ...s, phase: 'task' })); return; }
     // 준비 단계: 앱 기록을 처음 상태로 돌리고 온보딩부터 시작한다(지표에 포함하지 않는다)
-    applyStartState('fresh_install'); navigate(ONBOARDING_URL); setPrepReady(false);
+    // 동의 화면 뒤에서 이미 온보딩이 열려 있고 앱 기록이 비어 있으면 다시 열지 않는다(다시 열면 온보딩이 처음부터 재시작돼 보였다).
+    // 테스트용 로그인만 지금 열린 화면에 적용한다. 그 외(기록이 남아 있거나 다른 화면)에는 기존처럼 초기화하고 온보딩을 새로 연다.
+    if (!keepOpenOnboarding()) { applyStartState('fresh_install'); navigate(ONBOARDING_URL); }
+    setPrepReady(false);
     update(s => ({ ...s, phase: 'prep', prepStartedAt: new Date().toISOString(), prepDone: false }));
     emit('ut_prep_started', { steps: PREP_STEPS.length });
+  };
+  const keepOpenOnboarding = () => {
+    const snap = snapshot();
+    if (snap.onboarded || snap.reviewedCount > 0 || snap.sharedWith.length > 0 || snap.sessionProposed || snap.sessionTime) return false;
+    try {
+      const w = frame.current?.contentWindow as (Window & { PLOTTO_UT_LOGIN?: () => void }) | null | undefined;
+      if (!w || !w.location.pathname.includes('/onboarding/launch') || typeof w.PLOTTO_UT_LOGIN !== 'function') return false;
+      w.PLOTTO_UT_LOGIN();
+      return true;
+    } catch { return false; }
   };
   const prepAssist = () => {
     // 막힌 참여자를 위해 앱을 "온보딩 완료" 상태로 만들어 준다. 자동 준비로 기록해 지표와 구분한다.

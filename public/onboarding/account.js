@@ -52,10 +52,11 @@ async function socialLogin(provider) {
 document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
 // UT 참여자(동의 후 UT 상태가 저장된 기기)에게만: 실제 로그인(카카오·이메일) 대신 "테스트용 로그인"만 보여 준다. 일반 사용자 화면에는 나타나지 않는다.
 // 테스트 계정은 서버 계정을 만들지 않고 이 브라우저 안에서만 동작하는 체험 상태다. 이름은 "서연"이 미리 입력돼 있다(바꿔도 된다).
-(() => {
- let ut = false;
- try { ut = !!localStorage.getItem('ut.plotto.state.v2'); } catch { ut = false; }
- if (!ut) return;
+// UT 셸은 화면을 다시 열지 않고 이 함수를 호출해 이미 열린 온보딩에 테스트용 로그인을 적용할 수 있다(window.PLOTTO_UT_LOGIN). 여러 번 불러도 한 번만 적용된다.
+function applyUtLogin(force) {
+ let ut = !!force;
+ try { ut = ut || !!localStorage.getItem('ut.plotto.state.v2'); } catch { /* ignore */ }
+ if (!ut || document.getElementById('login-ut-guest')) return;
  document.documentElement.setAttribute('data-ut-login', '1');
  const kakao = document.getElementById('login-kakao');
  kakao.hidden = true;
@@ -70,7 +71,8 @@ document.getElementById('login-kakao').onclick = () => socialLogin('kakao');
   const next = document.getElementById('name-next'); if (input && next) next.disabled = !input.value.trim();
   show('name');
  };
-})();
+}
+applyUtLogin(false);
 
 // ---- 온보딩 진행 상태: 사용자 정보(user_metadata.plotto_onboarding)에 저장한다. 동의 저장과 같은 방식이라 다른 기기에서도 이어진다 ----
 let onboardingState = { step: 'name', done: false };
@@ -140,11 +142,13 @@ loginContent.insertBefore(loginForm, loginContent.querySelector('.social-list'))
 loginContent.querySelector('.social-list').insertAdjacentHTML('beforebegin', '<div class="social-divider">또는 간편 로그인</div>');
 loginForm.onsubmit = e => { e.preventDefault(); document.getElementById('login-error').textContent = '아이디 로그인은 아직 연결 준비 중이에요. 카카오로 로그인해 주세요.'; loginForm.elements.password.value = ''; };
 // UT 참여자: 실제 로그인(이메일 폼·간편 로그인 구분선·최근 로그인)은 숨기고 "테스트용 로그인"만 남긴다(위 UT 블록이 data-ut-login 을 붙임)
-(function hideRealLoginForUt() {
+function hideRealLoginForUt() {
  if (!document.documentElement.hasAttribute('data-ut-login')) return;
  loginForm.hidden = true;
  loginPage.querySelectorAll('.social-divider, .recent-login').forEach(el => { el.hidden = true; });
-})();
+}
+hideRealLoginForUt();
+window.PLOTTO_UT_LOGIN = () => { applyUtLogin(true); hideRealLoginForUt(); };
 
 const signupPage = document.createElement('section');
 signupPage.id = 'signup'; signupPage.className = 'page gradient'; signupPage.hidden = true;

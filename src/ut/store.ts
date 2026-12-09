@@ -97,7 +97,7 @@ export function freshState(linkKey = ''): UtState {
 }
 
 export function loadState(): UtState {
-  const urlKey = linkKeyFromUrl();
+  const urlKey = linkKeyFromUrl() ?? resetKey;
   let s: UtState | null = null;
   try { s = JSON.parse(get(STATE_KEY) || 'null'); } catch { s = null; }
   for (const k of OLD_STATE_KEYS) { try { localStorage.removeItem(k); } catch { /* ignore */ } }
@@ -120,11 +120,14 @@ export function peekLinkKey(): string {
 
 export function saveState(s: UtState) { set(STATE_KEY, JSON.stringify(s)); }
 
+let resetKey: string | null = null;
 /** 운영자용: 같은 기기에서 새 참여자로 다시 시작(?ut-reset=1). */
 export function consumeResetParam(): boolean {
   const q = new URLSearchParams(location.search);
   if (!q.has('ut-reset')) return false;
   try {
+    // 주소에 링크 키가 없으면 지우기 전 세션의 링크 키를 이어 쓴다(키가 사라지면 응답이 저장되지 않는다).
+    if (!linkKeyFromUrl()) resetKey = (JSON.parse(localStorage.getItem(STATE_KEY) || 'null') as UtState | null)?.linkKey || null;
     localStorage.removeItem(STATE_KEY); localStorage.removeItem(PARTICIPANT_KEY); localStorage.removeItem('ut.plotto.outbox.v1');
   } catch { /* ignore */ }
   q.delete('ut-reset');
