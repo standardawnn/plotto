@@ -119,11 +119,11 @@ async function poll() {
     lastOk = data.server_time; lastError = '';
   } catch (err) { if ((err as Error).message !== 'unauthorized') lastError = (err as Error).message; }
   all = summarizeSessions([...events.values()]);
-  render();
+  bgRender();
 }
 async function checkPosthog() {
   try { posthogSync = await api('/api/admin/posthog?' + new URLSearchParams({ from: new Date(from).toISOString() })); } catch { posthogSync = { enabled: true, ok: false }; }
-  render();
+  bgRender();
 }
 const scoped = () => all.filter(s => s.task_set_version === setVersion && typeList().includes(s.participant_type));
 const filtered = () => scoped().filter(s => !falseOnly || s.verdicts.false_success > 0).filter(s => device === '전체 기기' || (device === '모바일' ? s.device === 'mobile' : s.device === 'desktop'))
@@ -324,6 +324,18 @@ async function downloadCsv(kind: string) {
 async function loadRecs() { try { recSegs = (await api<{ segments: Seg[] }>('/api/admin/recordings?action=list')).segments; } catch { recSegs = []; } render(); }
 
 // ---------- 렌더 ----------
+// 드롭다운(select)·날짜 선택기를 연 동안 주기적 갱신(폴링·1초 틱)이 화면을 다시 그리면
+// 열린 목록이 닫혀 항목을 고를 수 없다. 그동안은 갱신을 미뤘다가 닫히면 한 번 그린다.
+const PICKER = 'select, input[type="date"]';
+let pickerAt = 0, pendingRender = false;
+const pickerHeld = () => pickerAt > 0 && Date.now() - pickerAt < 15_000 && !!document.activeElement?.matches?.(PICKER);
+function releasePicker() { if (!pickerAt) return; pickerAt = 0; if (pendingRender) { pendingRender = false; setTimeout(() => { if (!pickerHeld()) render(); }, 0); } }
+document.addEventListener('pointerdown', e => { if ((e.target as Element).closest?.(PICKER)) pickerAt = Date.now(); else releasePicker(); }, true);
+document.addEventListener('keydown', e => { if ((e.target as Element).matches?.(PICKER) && [' ', 'Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) pickerAt = Date.now(); if (e.key === 'Escape' || e.key === 'Tab') releasePicker(); }, true);
+// 값을 바꾸면 각 onchange 가 직접 다시 그리므로 미뤄 둔 갱신만 지운다(빈 화면 깜빡임 방지).
+document.addEventListener('change', e => { if ((e.target as Element).matches?.(PICKER)) { pickerAt = 0; pendingRender = false; } }, true);
+document.addEventListener('focusout', e => { if ((e.target as Element).matches?.(PICKER)) releasePicker(); }, true);
+function bgRender(tick = false) { if (pickerHeld()) { pendingRender = true; return; } render(tick); }
 function render(tick = false) {
   if (!defs) return;
   const list = filtered(), ms = menus();
@@ -383,6 +395,6 @@ document.addEventListener('keydown', e => {
   const row = (e.target as Element).closest?.('[data-session]') as HTMLElement | null;
   if (row && (e.key === 'Enter' || e.key === ' ') && !(e.target as Element).closest('form')) { e.preventDefault(); openSession = row.dataset.session!; drawer(openSession); }
 });
-window.setInterval(() => { if (page === 'live' && defs && $('#modal').hidden) render(true); }, 1000);
+window.setInterval(() => { if (page === 'live' && defs && $('#modal').hidden) bgRender(true); }, 1000);
 
 void boot();
