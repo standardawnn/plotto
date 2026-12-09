@@ -152,12 +152,6 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     try { const w = f.contentWindow; if (w) { const u = new URL(src, location.href); u.searchParams.set('ut_fresh', String(Date.now())); w.location.replace(u.href); } else f.src = src; } catch { f.src = src; }
   }, [frame]);
   /** 앱(mobile.html)이 이미 열려 있는지 */
-  /** 동의 전에는 앱을 띄우지 않았다(shell.tsx). 시작 전에 앱이 비어 있으면 원래 열려던 화면을 연다. */
-  const openDeferred = () => {
-    const f = frame.current; if (!f) return;
-    let blank = false; try { blank = !f.contentWindow || f.contentWindow.location.href === 'about:blank'; } catch { blank = false; }
-    if (blank) navigate(f.dataset.utSrc || ONBOARDING_URL);
-  };
   const appOpen = () => { try { return !!frame.current?.contentWindow?.location.pathname.includes('mobile.html'); } catch { return false; } };
 
   const setDraft = (d: Draft) => {
@@ -428,7 +422,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
 
   // ---- 동의 ----
   const consentData = (allow: boolean) => {
-    if (!allow) { update(s => ({ ...s, phase: 'declined' })); openDeferred(); return; }
+    if (!allow) { update(s => ({ ...s, phase: 'declined' })); return; }
     update(s => ({ ...s, consentAt: new Date().toISOString(), consent: { replay: false, recording: false }, consentStep: 'replay' }));
   };
   const finishConsent = (replay: boolean, recording: boolean) => {
@@ -462,7 +456,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     const mode = linkMode ?? 'task';
     update(s => ({ ...s, mode }));
     emit('ut_started', { mode, tasks: mode === 'task' ? UT_TASKS.map(t => `${t.id}@v${t.version}`) : [] });
-    if (mode === 'free') { update(s => ({ ...s, phase: 'task' })); openDeferred(); return; }
+    if (mode === 'free') { update(s => ({ ...s, phase: 'task' })); return; }
     // 준비 단계: 앱 기록을 처음 상태로 돌리고 온보딩부터 시작한다(지표에 포함하지 않는다)
     applyStartState('fresh_install'); navigate(ONBOARDING_URL); setPrepReady(false);
     update(s => ({ ...s, phase: 'prep', prepStartedAt: new Date().toISOString(), prepDone: false }));

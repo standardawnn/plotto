@@ -14,18 +14,6 @@ const UtHost = import.meta.env.VITE_UT_MODE === '1' ? lazy(() => import('./ut/Ut
 // Full-screen host. The prototype always fills the device it runs on — phone,
 // tablet or desktop — at real CSS pixels; each screen lays itself out for the
 // width/height it is given (see public/responsive.css).
-/** UT 상태가 없거나 아직 동의·안내 단계인지(UtHost 의 store 와 같은 저장 키). */
-function utNotStarted(): boolean {
-  try {
-    const s = JSON.parse(localStorage.getItem('ut.plotto.state.v2') || 'null') as { phase?: string; utSessionId?: string; linkKey?: string } | null;
-    const q = new URLSearchParams(location.search), urlKey = q.get('k') || q.get('ut');
-    // 새 링크 키로 들어오면 UtHost 가 새 세션(동의부터)으로 시작한다(store.ts loadState 와 같은 기준)
-    if (!s || !s.utSessionId || q.has('ut-reset') || (urlKey && s.linkKey && urlKey !== s.linkKey)) return true;
-    return s.phase === 'consent' || s.phase === 'intro';
-  } catch { return false; }
-}
-let deferredSrc: string | null = null;
-
 function App() {
   const frame = useRef<HTMLIFrameElement>(null);
   // ?kbdebug=1 shows the keyboard numbers on screen (diagnostics for the chat composer)
@@ -43,11 +31,7 @@ function App() {
       history.replaceState(null, '', location.pathname);
       return src;
     }
-    const src = (flows as readonly string[]).includes(h.get('flow') || '') ? `./mobile.html?${h}` : './onboarding/launch.html';
-    // UT 빌드: 참여 동의·안내(시작하기 전)에는 앱을 띄우지 않는다. 동의 화면 뒤에서 온보딩이 먼저 재생되다가
-    // "시작하기" 때 처음부터 다시 열려 온보딩이 두 번 시작되는 것처럼 보였다. 앱은 UtHost 가 시작할 때 연다(data-ut-src).
-    if (import.meta.env.VITE_UT_MODE === '1' && utNotStarted()) { deferredSrc = src; return 'about:blank'; }
-    return src;
+    return (flows as readonly string[]).includes(h.get('flow') || '') ? `./mobile.html?${h}` : './onboarding/launch.html';
   });
 
   useEffect(() => {
@@ -103,7 +87,7 @@ function App() {
 
   return (
     <>
-      <iframe className="app-frame" ref={frame} title="Plotto" src={initial} data-ut-src={deferredSrc ?? undefined} allow="microphone; camera; autoplay" style={box ? { top: box.top, height: box.height, bottom: 'auto' } : undefined} />
+      <iframe className="app-frame" ref={frame} title="Plotto" src={initial} allow="microphone; camera; autoplay" style={box ? { top: box.top, height: box.height, bottom: 'auto' } : undefined} />
       {UtHost && <ErrorBoundary label="ut"><Suspense fallback={null}><UtHost frame={frame} /></Suspense></ErrorBoundary>}
       {UtDiag && <ErrorBoundary label="ut-diag"><Suspense fallback={null}><UtDiag frame={frame} /></Suspense></ErrorBoundary>}
       {debug && <div style={{ position: 'fixed', top: 54, left: 8, right: 8, zIndex: 99999, background: '#000c', color: '#9f9', font: '11px/1.4 monospace', padding: 6, pointerEvents: 'none', whiteSpace: 'pre-wrap' }}>{dbg || 'shell: waiting for keyboard'}{'\n'}{dbgFrame || 'screen: no message yet'}</div>}
