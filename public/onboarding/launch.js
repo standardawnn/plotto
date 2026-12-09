@@ -36,6 +36,7 @@ $('start').onclick=async()=>{
   /* free memory before the app loads: stop the tour animation and the big spin animation */
   try{$('tour').src='about:blank';}catch(e){}
   try{const sp=$('spin');if(sp){if(sp.pause)sp.pause();sp.removeAttribute('src');}}catch(e){}
+  try{localStorage.setItem('plotto-onboarded','1');}catch(e){}
   location.replace('../mobile.html?flow=briefing');
 };
 
@@ -56,7 +57,7 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'
    account-session.js checks the session; the tour still loads in the background for the back button. */
 if(current==='launcher'){
   if(window.PLOTTO_AUTH_RETURN){$('tour').src='index.html';show('login');}
-  else{try{$('open').click();}catch(e){}}
+  else if(!window.PLOTTO_REDIRECTING){try{$('open').click();}catch(e){}}
 }
 
 /* Warm the browser cache for the home screen while the visitor is still on onboarding (no decoding, so no extra memory). */
