@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { appBack } from '../../navHistory'
 import { dotted } from '../../today'
+import { backspaceKey, SHIFTED, typeKey } from "../../hangul"
 import HandoffCharacter from "./HandoffCharacter"
 
 const prompt = "이 자료를 바탕으로 AI 서비스 시장 현황을 분석해줘."
@@ -71,6 +72,7 @@ export default function App() {
   const resultScroll = useRef<HTMLElement>(null)
   const [text, setText] = useState("")
   const [typing, setTyping] = useState(false)
+  const [shift, setShift] = useState(false)
   const [sentText, setSentText] = useState("")
   const input = useRef<HTMLTextAreaElement>(null)
   const voice = useRef<VoiceRecognition | null>(null)
@@ -215,8 +217,14 @@ export default function App() {
 
   function pressKey(key: string) {
     setTyping(false)
-    if (key === "⌫") setText((value) => value.slice(0, -1))
-    else if (key !== "⇧") setText((value) => value + key)
+    if (key === "⇧") { setShift((on) => !on); return }
+    if (key === "123") return
+    if (key === "⌫") setText((value) => backspaceKey(value))
+    else {
+      const k = shift ? SHIFTED[key] ?? key : key
+      setText((value) => typeKey(value, k))
+    }
+    setShift(false)
   }
 
   return (
@@ -433,8 +441,8 @@ export default function App() {
           {keyRows.map((row, index) => (
             <div className={`key-row row-${index}`} key={index}>
               {row.map((key) => (
-                <button type="button" key={key} onClick={() => pressKey(key)}>
-                  {key}
+                <button type="button" key={key} aria-pressed={key === "⇧" ? shift : undefined} onClick={() => pressKey(key)}>
+                  {shift ? SHIFTED[key] ?? key : key}
                 </button>
               ))}
             </div>

@@ -3,6 +3,7 @@ import { appBack } from '../../navHistory'
 import { mmdd } from '../../today';
 import OpinionReview from './OpinionReview';
 import { useDemo } from '../../demo/useDemo';
+import { backspaceKey, typeKey } from '../../hangul';
 const assetPathPrefix = "/assets/screen2";
 const imgSend = `${assetPathPrefix}/c578c.svg`;
 const imgSendActive = `${assetPathPrefix}/f5a38.svg`;
@@ -90,10 +91,11 @@ export default function App() {
     setTyping(false);
     const el = e.target as HTMLElement;
     const image = el.closest('img');
-    if (image?.getAttribute('src') === imgIOsIconDelete) setText(t => t.slice(0,-1));
-    const key = el.closest('[data-name="iOS /\bKey / Default"], [data-name="iOS / Key / Space"]');
-    const label = key?.textContent?.trim();
-    if (label) setText(t => t + (label === '스페이스' ? ' ' : label));
+    if (image?.getAttribute('src') === imgIOsIconDelete) setText(t => backspaceKey(t));
+    // 자모 키(data-name 'iOS /Key / Default')와 스페이스. 예전 선택자는 '\b'(백스페이스 문자)가 섞여 자모 키를 못 찾았다.
+    const key = el.closest('[data-name="iOS /Key / Default"], [data-name="iOS / Key / Space"]');
+    const label = key?.getAttribute('data-name') === 'iOS / Key / Space' ? ' ' : key?.textContent?.trim();
+    if (label) setText(t => typeKey(t, label));
     inputRef.current?.focus({preventScroll:true});
   };
   return (
