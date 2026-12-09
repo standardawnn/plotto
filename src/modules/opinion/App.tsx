@@ -1,4 +1,5 @@
 import { entry, go, recordJourney } from "../../journey"
+import { appBack } from '../../navHistory'
 import { useNodeActions } from "../../useNodeActions"
 import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
@@ -93,7 +94,7 @@ export default function App() {
   const screenRefs = useRef<(HTMLDivElement | null)[]>([])
   const next = () => setScene((current) => current + 1)
   const backNodes = ['', '4:977', '4:908', '4:825', '4:742', '4:688'];
-  useNodeActions(backNodes[scene] ? { [backNodes[scene]]: ['뒤로 가기', () => scene === 1 ? go('intervention', 'project') : setScene(scene - 1)] } : {}, String(scene));
+  useNodeActions(backNodes[scene] ? { [backNodes[scene]]: ['뒤로 가기', () => scene === 1 ? appBack(() => go('intervention', 'project')) : setScene(scene - 1)] } : {}, String(scene));
 
   useEffect(() => {
     const current = prelude[scene]

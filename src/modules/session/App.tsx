@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { canGoBack } from '../../navHistory'
 import { mmddCompact, mmddDay } from '../../today'
 import { go, recordJourney } from '../../journey'
 import { utMark } from '../../ut/mark'
@@ -928,6 +929,11 @@ export default function App() {
     // Leaving the session room returns to the entry it was opened from (history.back), instead of pushing a new
     // home entry; otherwise the browser back would open the room again.
     if (to === "home" && location.hash === "#session" && history.state?.sessionFromHome) {
+      history.back()
+      return
+    }
+    // go("session", "", "session") 로 방에 바로 들어온 경우: 홈 항목을 새로 쌓지 않고 들어온 화면으로 되돌아간다(새로 쌓으면 뒤로가기가 방으로 다시 들어온다).
+    if (to === "home" && location.hash === "#session" && canGoBack()) {
       history.back()
       return
     }

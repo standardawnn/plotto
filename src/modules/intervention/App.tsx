@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { appBack } from '../../navHistory'
 import { dotted } from '../../today'
 import HandoffCharacter from "./HandoffCharacter"
 
@@ -120,7 +121,8 @@ export default function App() {
     input.current?.blur()
     // 응답 중이거나 이미 끝난 뒤에는 진행 상태가 저장돼 있으므로 그대로 나간다(다시 들어오면 이어서 보인다).
     if (started || stage === "idle") {
-      window.parent.postMessage({ type: 'plotto:navigate', screen: 1 }, '*')
+      // 들어온 화면(프로젝트·메시지 등)으로 되돌아간다. 새 화면을 열면 뒤로가기가 이 화면으로 다시 들어오는 루프가 생긴다.
+      appBack(() => window.parent.postMessage({ type: 'plotto:navigate', screen: 1 }, '*'))
       return
     }
     setTyping(false)

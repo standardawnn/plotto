@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { appBack } from '../../navHistory'
 import { mmdd } from '../../today';
 import OpinionReview from './OpinionReview';
 import { useDemo } from '../../demo/useDemo';
@@ -285,7 +286,7 @@ export default function App() {
           </div>
         </div>
       </div>
-      <button className="back-button" aria-label="뒤로 가기" onClick={() => { if (open) close(); else window.parent.postMessage({ type: "plotto:navigate", screen: 1 }, window.location.origin); }}><img src={imgIconNormalChevronLeft} alt="" /></button>
+      <button className="back-button" aria-label="뒤로 가기" onClick={() => { if (open) close(); else appBack(() => window.parent.postMessage({ type: "plotto:navigate", screen: 1 }, window.location.origin)); }}><img src={imgIconNormalChevronLeft} alt="" /></button>
       <div className="absolute h-[31px] left-[calc(50%+57px)] top-[773px] w-[41px]" data-node-id="1:1823" data-name="Subtract">
         <img alt="" className="absolute block inset-0 max-w-none size-full" height="31" src={imgSubtract} width="41" />
       </div>

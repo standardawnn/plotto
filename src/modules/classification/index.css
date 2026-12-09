@@ -105,3 +105,5 @@ html,body,#root {width:402px;height:874px;min-height:874px;overflow:hidden;}
 /* public/responsive.css 가 .experience 최소 높이를 860px 로 고정하므로, 늘린 카드가 버튼과 겹치지 않게 더 높은 우선순위로 덮는다 */
 html[data-flow="classification"] main.experience.experience { min-height: max(1000px, 100dvh) !important; }
 @media (min-width: 768px) { html[data-flow="classification"] main.experience.experience { min-height: max(860px, 100dvh) !important; } }
+
+.flow-back { position: absolute; top: 62px; left: 20px; z-index: 5; width: 44px; height: 44px; margin-left: -10px; display: grid; place-items: center; padding: 0; border: 0; background: none; }
