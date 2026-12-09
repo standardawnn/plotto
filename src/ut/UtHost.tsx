@@ -660,6 +660,7 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     {open && <section className="ut-card">
       <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.phase === 'verify' ? '응답 저장 확인' : ut.phase === 'prep' ? '앱 준비 (결과에 포함되지 않아요)' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
 
+      {(!ut.linkKey || /403/.test(lastSyncError())) && <p className="ut-note ut-alert" role="alert">UT 전용 링크로 열지 않아 응답이 저장되지 않고 있어요. 진행자에게 받은 링크(주소에 k=가 있는 링크)로 다시 열어 주세요.</p>}
       {(!online || (sync.pending > 3 && lastSyncError())) && <p className="ut-note ut-alert" role="status">{!online ? '인터넷 연결이 끊겼어요. 테스트는 계속할 수 있고, 연결되면 기록이 자동으로 저장돼요.' : `기록 ${sync.pending}건을 아직 보내지 못했어요. 자동으로 다시 시도하고 있어요.`}</p>}
 
       {ut.phase === 'prep' && (prepReady ? <>

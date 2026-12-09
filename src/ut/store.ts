@@ -62,6 +62,7 @@ export type UtState = {
 
 const PARTICIPANT_KEY = 'ut.plotto.participant'; // 'plotto' 로 시작하지 않게: public/host.js 의 1회 초기화가 plotto* 키를 지운다
 const STATE_KEY = 'ut.plotto.state.v2';
+const LAST_KEY = 'ut.plotto.linkkey.v1';
 const OLD_STATE_KEYS = ['ut.plotto.state.v1']; // v1(8개 태스크) 진행 상태는 이어받지 않는다. 이미 서버에 저장된 v1 기록은 그대로 남는다
 
 const memory: Record<string, string> = {};
@@ -104,6 +105,9 @@ export function loadState(): UtState {
   // 새 링크 키로 들어오면(다른 회차) 새 세션으로 시작한다.
   if (!s || !s.utSessionId || (urlKey && s.linkKey && urlKey !== s.linkKey)) s = freshState(urlKey ?? '');
   if (urlKey && !s.linkKey) s.linkKey = urlKey;
+  // 이 기기에서 마지막으로 쓴 링크 키를 기억해 둔다. 주소에 키 없이 다시 열어도(새 세션 포함) 응답이 저장되게 한다.
+  if (s.linkKey) set(LAST_KEY, s.linkKey);
+  else { const last = get(LAST_KEY); if (last) s.linkKey = last; }
   if (urlKey) {
     const q = new URLSearchParams(location.search); q.delete('k'); q.delete('ut');
     history.replaceState(history.state, '', `${location.pathname}${q.size ? '?' + q : ''}${location.hash}`);
