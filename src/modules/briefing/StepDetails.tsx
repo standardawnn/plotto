@@ -243,7 +243,7 @@ export function ExtraDetail({ s, work, onBriefing, onResume }: { s: number; work
             <Body s={s}>{when}</Body>
           </Card>
         </Stack>
-        <Action s={s} label="공동세션 하러가기" onClick={() => go("session")} />
+        <Action s={s} label="공동세션 하러가기" onClick={() => go("session", "", "session")} />
       </>
     );
   } else {

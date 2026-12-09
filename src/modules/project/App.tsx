@@ -1,4 +1,5 @@
 import { go } from '../../journey';
+import { getWorkStatus } from '../../workStatus';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
 import { dayDifference, getScheduleDates, projectToday, shiftDate } from './scheduleDates'
@@ -109,6 +110,9 @@ export default function App() {
           </picture>
         </div>
         <button className="continue-button" onClick={() => {
+          // 공동세션을 예약한 뒤(알림 이후)에는 AI 개입 단계를 다시 거치지 않고 바로 공동세션 방으로 들어간다.
+          const work = getWorkStatus()
+          if (work.sessionReserved && !work.sessionFinished) { go('session', '', 'session'); return }
           window.parent.postMessage({type: 'plotto:navigate', stage: 2}, '*')
         }}>이어서 하기</button>
       </header>

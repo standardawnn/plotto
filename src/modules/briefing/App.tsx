@@ -578,6 +578,23 @@ function Home({ onBriefing, onMessages }: { onBriefing: () => void; onMessages: 
               {work.unreadNotifications > 0 && <img alt="" src={imgBellDot} className="absolute block size-[10px] -right-[0.1px] -top-[2px]" />}
             </div>
           </div>
+          {/* 공동세션을 예약한 뒤(알림 이후)에는 다이얼을 펼치지 않아도 언제든 바로 세션 방으로 들어간다 */}
+          {work.sessionReserved && !work.sessionFinished && (
+            <div className="px-5 pt-1">
+              <button
+                type="button"
+                aria-label="공동세션 하러가기"
+                onClick={() => go("session", "", "session")}
+                className="w-full flex items-center justify-between gap-3 rounded-[20px] bg-white px-4 py-3 text-left shadow-[0_4px_16px_rgba(60,50,160,0.14)] transition-transform active:scale-[0.98]"
+              >
+                <span className="min-w-0">
+                  <span className="block font-semibold text-[15px] leading-[22px] text-[#111]">공동세션에 바로 들어갈 수 있어요</span>
+                  <span className="block font-normal text-[13px] leading-[20px] text-[#6b6f80]">태훈님이 기다리고 있어요</span>
+                </span>
+                <span className="shrink-0 rounded-[16px] bg-[#635bff] px-3 py-[6px] font-semibold text-[13px] leading-[20px] text-white">하러가기</span>
+              </button>
+            </div>
+          )}
           {/* Briefing card */}
           <div className="relative px-5 py-2">
             <div className="flex gap-3 items-center px-5 py-6 rounded-[24px] overflow-hidden" style={{ backgroundImage: BRIEF_CARD_BG }}>
