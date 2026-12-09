@@ -8,9 +8,9 @@
  *  - Extra: extraPhase (resume / proposed / reserved / joinable / finished)
  * Destinations are the existing screens of other owners (go(...)); nothing is rebuilt here.
  */
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { go } from "../../journey";
-import { markNotificationRead, recordActivity, recordMaterialChecked, type ExtraPhase, type WorkStatus } from "../../workStatus";
+import { markNotificationRead, recordActivity, recordBriefingChecked, recordMaterialChecked, type ExtraPhase, type WorkStatus } from "../../workStatus";
 
 const A = "/assets/briefing";
 const imgSparkle = `${A}/68c56.svg`;
@@ -27,7 +27,7 @@ const EXTRA_COPY: Record<ExtraPhase, { head: [string, string]; sub: string; spar
   proposed: { head: ["논의가 필요한 내용이", "생겼어요"], sub: "태훈님과 함께 풀어볼 수 있어요", sparkle: "공동세션을 제안했어요." },
   reserved: { head: ["공동세션 일정이", "정해졌어요"], sub: "태훈님과 함께 진행해요", sparkle: "예약 내용을 정리했어요." },
   joinable: { head: ["지금 공동세션을", "시작할 수 있어요"], sub: "태훈님이 기다리고 있어요", sparkle: "참여할 세션을 준비했어요." },
-  finished: { head: ["공동세션이", "마무리됐어요"], sub: "태훈님과 나눈 내용이에요", sparkle: "세션 내용을 정리했어요." },
+  finished: { head: ["공동세션이", "마무리됐어요"], sub: "태훈님과 나눈 논의 결과예요", sparkle: "논의 결과를 정리했어요." },
 };
 export const extraHeader = (phase: ExtraPhase) => EXTRA_COPY[phase].head;
 
@@ -185,6 +185,11 @@ export function ExtraDetail({ s, work, onBriefing, onResume }: { s: number; work
   const topic = work.sessionTopic;
   const when = `오늘 ${work.sessionTime ?? ""} · 태훈님과 함께`;
   const result = work.sessionResult;
+  const hasResult = !!(result?.decision || result?.nextAction);
+  // 세션이 끝났으면 논의 결과(주요 결정 사항·다음 할 일)를 '브리핑 보기' 없이 바로 보여 준다. 보여 준 시점을 브리핑 확인으로 기록한다.
+  useEffect(() => {
+    if (phase === "finished" && hasResult && !work.briefingChecked) recordBriefingChecked();
+  }, [phase, hasResult, work.briefingChecked]);
 
   let content: ReactNode;
   if (phase === "resume") {
@@ -254,17 +259,17 @@ export function ExtraDetail({ s, work, onBriefing, onResume }: { s: number; work
     content = (
       <>
         <Stack s={s}>
-          {/* Briefing not opened yet: the session itself. After "브리핑 보기": the session result (briefing). */}
-          {work.briefingChecked && result?.decision && <Card s={s}><Title s={s}>주요 결정 사항</Title><Body s={s}>{result.decision}</Body></Card>}
-          {work.briefingChecked && result?.nextAction && <Card s={s}><Title s={s}>다음 할 일</Title><Body s={s}>{result.nextAction}</Body></Card>}
-          {(!work.briefingChecked || (!result?.decision && !result?.nextAction)) && (
+          {/* 세션이 끝나면 논의 결과를 바로 보여 준다(예전에는 '브리핑 보기'를 한 번 더 눌러야 보였음). */}
+          {result?.decision && <Card s={s}><Title s={s}>주요 결정 사항</Title><Body s={s}>{result.decision}</Body></Card>}
+          {result?.nextAction && <Card s={s}><Title s={s}>다음 할 일</Title><Body s={s}>{result.nextAction}</Body></Card>}
+          {!hasResult && (
             <Card s={s}>
               {topic && <Title s={s}>{topic}</Title>}
               <Body s={s}>{when}</Body>
             </Card>
           )}
         </Stack>
-        {!work.briefingChecked && <Action s={s} label="브리핑 보기" onClick={onBriefing} />}
+        {!hasResult && !work.briefingChecked && <Action s={s} label="브리핑 보기" onClick={onBriefing} />}
       </>
     );
   }

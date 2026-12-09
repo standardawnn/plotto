@@ -111,7 +111,7 @@ export default function App() {
       <AnimatePresence mode="wait" initial={false}>
         {screen === "home" ? (
           <motion.div key="home" className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
-            <Home onBriefing={() => pushNav({ screen: "briefing", dialView: undefined, docOpen: undefined, shareOpen: undefined, dialRot: undefined })} onMessages={() => pushNav({ screen: "messages", msgRoute: undefined, msgSheet: undefined, aiSheet: undefined })} />
+            <Home onBriefing={() => pushNav({ screen: "briefing", dialView: undefined, docOpen: undefined, shareOpen: undefined, dialRot: undefined })} onSessionResult={() => pushNav({ screen: "briefing", dialView: "extra", docOpen: undefined, shareOpen: undefined, dialRot: 3 })} onMessages={() => pushNav({ screen: "messages", msgRoute: undefined, msgSheet: undefined, aiSheet: undefined })} />
           </motion.div>
         ) : screen === "messages" ? (
           <motion.div key="messages" className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
@@ -405,7 +405,7 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
             const lt = lerp(isFront ? 1 : 0, t, sp);
             const labelOpacity = isFront ? 1 : sp;
             const contentOpacity = isFront ? 1 : clamp(sp * 1.6 - 0.2, 0, 1);
-            const body = isNow && sp < 0.5 ? [step.body[0], "수정된 기획안이에요"] : step.body; // card text from the scenario (BriefingDetails.buildSteps)
+            const body = isNow && sp < 0.5 ? [step.body[0], "수정된 기획안이에요"] : i === 3 && work.extraPhase === "finished" ? ["공동세션 논의 결과가", "정리됐어요"] : step.body; // card text from the scenario (BriefingDetails.buildSteps)
             return (
               <div
                 key={step.label}
@@ -533,7 +533,7 @@ function Briefing({ onExit, onOpenTask }: { onExit: () => void; onOpenTask: (id:
 
 type Ring = { src: string; l: number; t: number; w: number; h: number; inset?: string };
 
-function Home({ onBriefing, onMessages }: { onBriefing: () => void; onMessages: () => void }) {
+function Home({ onBriefing, onSessionResult, onMessages }: { onBriefing: () => void; onSessionResult: () => void; onMessages: () => void }) {
   const [work] = useWorkStatus();
  const [selectedProject,setSelectedProject]=useState(0);
  const cardRow=useRef<HTMLDivElement>(null);
@@ -579,6 +579,23 @@ function Home({ onBriefing, onMessages }: { onBriefing: () => void; onMessages: 
             </div>
           </div>
           {/* 공동세션을 예약한 뒤(알림 이후)에는 다이얼을 펼치지 않아도 언제든 바로 세션 방으로 들어간다 */}
+          {/* 공동세션이 끝나면 논의 결과(Extra 상세)로 바로 들어간다 */}
+          {work.sessionFinished && (
+            <div className="px-5 pt-1">
+              <button
+                type="button"
+                aria-label="공동세션 논의 결과 보기"
+                onClick={onSessionResult}
+                className="w-full flex items-center justify-between gap-3 rounded-[20px] bg-white px-4 py-3 text-left shadow-[0_4px_16px_rgba(60,50,160,0.14)] transition-transform active:scale-[0.98]"
+              >
+                <span className="min-w-0">
+                  <span className="block font-semibold text-[15px] leading-[22px] text-[#111]">공동세션 논의 결과가 정리됐어요</span>
+                  <span className="block font-normal text-[13px] leading-[20px] text-[#6b6f80]">태훈님과 정한 내용과 다음 할 일</span>
+                </span>
+                <span className="shrink-0 rounded-[16px] bg-[#635bff] px-3 py-[6px] font-semibold text-[13px] leading-[20px] text-white">결과 보기</span>
+              </button>
+            </div>
+          )}
           {work.sessionReserved && !work.sessionFinished && (
             <div className="px-5 pt-1">
               <button
