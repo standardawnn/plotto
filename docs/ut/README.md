@@ -282,3 +282,11 @@ UT 는 한 사람이 업무를 이어서 하는 하나의 시나리오다. 태�
   화면에 도착했거나 자동으로 이동해 온 것만으로는 발견·확인으로 보지 않는다. 확인: `npm run check:ut`(`scripts/check-ut-proposal-judge.ts`).
 - 브리핑 AI 대화(경로 A)도 응답 중에는 같은 질문을 다시 보내지 못하고, 응답 도중 나갔다 돌아와도 도착한 제안 시트를 한 번 열어 준다(`plotto-ai-proposal-unseen:<task>`).
 - e2e: `python3 scripts/e2e/intervention_run.py`(첫 진입·중복 전송·이탈·재진입·완료 후 재진입·T04 완료→T05).
+
+## 공동세션 알림 이후 재진입(바로 입장)
+
+- 공동세션을 예약한 뒤(`sessionReserved`, 아직 `sessionFinished` 아님)에는 알림·다이얼 카드를 거치지 않고 바로 세션 방으로 들어간다.
+  - 홈 상단 배너 "공동세션에 바로 들어갈 수 있어요" 와 프로젝트 화면의 "이어서 하기" 가 `go('session', '', 'session')`(= `flow=session#session`)로 직행한다. 다이얼 Extra 의 "공동세션 하러가기"도 같다.
+  - 예약 전 "이어서 하기"는 기존처럼 AI 개입으로 간다. 세션이 끝나면(`sessionFinished`) 배너는 사라진다.
+- 세션 방에 들어가면 `session_room_opened` 신호가 기록되어 T04 의 `session_entered` 로 판정된다(판정 기준은 그대로).
+- e2e: `python3 scripts/e2e/session_reentry_run.py`
