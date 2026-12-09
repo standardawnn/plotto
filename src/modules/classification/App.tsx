@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { appBack } from '../../navHistory'
 import { captureEvent, logAppOutcome } from '../../posthog'
 import { useDemo, openFile } from '../../demo/useDemo'
 import { ConfirmDialog } from '../../demo/DemoUI'
@@ -54,6 +55,9 @@ export default function App() {
 
   return (
     <main className={`experience step-${step}`} aria-label="의견 분석 및 전달">
+      <button type="button" className="flow-back" aria-label="뒤로 가기" onClick={() => appBack(() => window.parent.postMessage({ type: 'plotto:navigate', stage: 5 }, window.location.origin))}>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
       <header className="analysis-header">
         <Character className={`header-character ${step === 1 || step === 2 || step === 3 || step >= 11 ? 'visible' : ''}`} />
         <h1 className={step >= 2 ? 'visible' : ''}>{step >= 8 ? <>공유할 의견을<br />작성했어요.</> : '분석중이에요...'}</h1>

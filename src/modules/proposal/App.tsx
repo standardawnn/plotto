@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { appBack } from '../../navHistory'
 import { SessionSuggestionSheet, slotLabel } from '../../demo/SessionSuggestion'
 import { recordJourney } from '../../journey'
 import { utMark } from '../../ut/mark'
@@ -69,7 +70,7 @@ export default function App() {
       <div className="scrim" aria-hidden="true" />
       <div className="panel-motion">
         <section className="gradient-panel" aria-label="공동세션 제안" aria-hidden={phase !== 'reveal'}>
-          <div className="header-content"><button aria-label="뒤로 가기" type="button" onClick={() => { setDismissed(true); setPhase('idle') }}><img src={asset('c75a5.svg')} alt="" /></button><p>AI 서비스 시장 현황 분석</p></div>
+          <div className="header-content"><button aria-label="뒤로 가기" type="button" onClick={() => appBack(() => { setDismissed(true); setPhase('idle') })}><img src={asset('c75a5.svg')} alt="" /></button><p>AI 서비스 시장 현황 분석</p></div>
           <div className="panel-light right"><img src={asset('da14a.png')} alt="" /></div>
           <div className="panel-light bottom"><img src={asset('d130c.png')} alt="" /></div>
           <div className="panel-light left"><img src={asset('da14a.png')} alt="" /></div>
