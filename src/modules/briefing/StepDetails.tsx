@@ -55,8 +55,12 @@ function Shell({ s, label, title, sub, char, children }: { s: number; label: str
         </div>
       )}
       <div
-        className="absolute bg-white overflow-clip font-['Pretendard'] not-italic"
-        style={{ left: 26 * s, top: 315 * s, width: 402 * s, borderRadius: 22.305 * s, boxShadow: `${4.461 * s}px ${4.461 * s}px ${4.461 * s}px rgba(0,0,0,0.08)` }}
+        // Scrolls inside the screen like Before/Now (.bf-card): a tall card (e.g. Next's share button) stays reachable.
+        className="absolute bg-white overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden font-['Pretendard'] not-italic"
+        style={{
+          left: 26 * s, top: 315 * s, width: 402 * s, borderRadius: 22.305 * s, boxShadow: `${4.461 * s}px ${4.461 * s}px ${4.461 * s}px rgba(0,0,0,0.08)`,
+          maxHeight: `calc(100% - ${315 * s}px - 24px - env(safe-area-inset-bottom))`, WebkitOverflowScrolling: "touch",
+        }}
       >
         <div style={{ padding: `${22.3 * s}px ${24.5 * s}px ${15 * s}px` }}>
           <p className="font-semibold text-black whitespace-nowrap" style={{ fontSize: 20 * s, lineHeight: 1.4, letterSpacing: -0.24 * s }}>{title}</p>
