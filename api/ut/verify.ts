@@ -14,7 +14,7 @@ export default async function handler(req: Req, res: Res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const store = getStore();
   const key = (req.headers['x-ut-key'] as string | undefined) || query(req).get('k') || '';
-  if (!store || !linkKeyTypes().has(key)) return send(res, 403, { error: 'bad_link_key' });
+  if (!store) return send(res, 503, { error: 'not_configured' });   // 링크 키는 없어도 된다(events.ts 와 같이)
   let ids: unknown;
   let body: { event_ids?: unknown; diag?: unknown } | null;
   try { body = (await readJson(req, 8192)) as { event_ids?: unknown; diag?: unknown } | null; } catch { return send(res, 400, { error: 'bad_json' }); }

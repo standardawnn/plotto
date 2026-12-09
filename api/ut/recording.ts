@@ -9,7 +9,6 @@
 import { promises as fs } from 'node:fs';
 import { dirname } from 'node:path';
 import { getStore } from '../_lib/store.js';
-import { linkKeyTypes } from '../_lib/keys.js';
 import { checkLocal, getObjStorage, getRecStore, localFile, newId, recordingConfig, segmentPath, type Segment } from '../_lib/recordings.js';
 import { query, readJson, send, type Req, type Res } from '../_lib/http.js';
 
@@ -33,7 +32,7 @@ export default async function handler(req: Req, res: Res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   if (!cfg.enabled) return send(res, 503, { error: 'recording_disabled' });
   const key = (req.headers['x-ut-key'] as string | undefined) || q.get('k') || '';
-  if (!linkKeyTypes().has(key)) return send(res, 403, { error: 'bad_link_key' });
+  void key;   // 링크 키는 없어도 된다(events.ts 와 같이)
   const meta = getRecStore(), obj = getObjStorage(), events = getStore();
   if (!meta || !obj || !events) return send(res, 503, { error: 'not_configured' });
   let b: Record<string, unknown>;

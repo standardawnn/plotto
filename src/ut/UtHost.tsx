@@ -615,7 +615,6 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
         <h2 id="ut-consent-title">사용성 테스트 안내 (1/{recordingSupported() ? 3 : 2})</h2>
         <p>서비스 개선을 위해 익명 참여자 ID, 화면 이동, 버튼 클릭, 태스크 수행 시간과 결과, 난이도 평가와 서술형 응답, 설문 응답을 수집합니다. 이름·연락처 같은 개인정보는 수집하지 않으며, 응답에도 적지 말아 주세요.</p>
         <p>참여는 선택이에요. 동의하기 전에는 아무것도 기록하지 않아요.</p>
-        {!ut.linkKey && <p className="ut-note" role="status">UT 전용 링크로 접속하지 않아 결과가 저장되지 않을 수 있어요. 진행자에게 받은 링크로 다시 접속해 주세요.</p>}
         <button className="ut-primary" onClick={() => consentData(true)}>동의하고 계속하기</button>
         <button className="ut-secondary" onClick={() => consentData(false)}>동의하지 않기</button>
       </>}
@@ -660,7 +659,6 @@ export function UtHost({ frame }: { frame: RefObject<HTMLIFrameElement | null> }
     {open && <section className="ut-card">
       <div className="ut-heading"><strong>{ut.phase === 'survey' ? '마지막 설문' : ut.phase === 'verify' ? '응답 저장 확인' : ut.phase === 'prep' ? '앱 준비 (결과에 포함되지 않아요)' : ut.mode === 'task' ? '테스트 태스크' : '자유 사용 테스트'}</strong><button onClick={() => setOpen(false)} aria-label="패널 접기">×</button></div>
 
-      {(!ut.linkKey || /403/.test(lastSyncError())) && <p className="ut-note ut-alert" role="alert">UT 전용 링크로 열지 않아 응답이 저장되지 않고 있어요. 진행자에게 받은 링크(주소에 k=가 있는 링크)로 다시 열어 주세요.</p>}
       {(!online || (sync.pending > 3 && lastSyncError())) && <p className="ut-note ut-alert" role="status">{!online ? '인터넷 연결이 끊겼어요. 테스트는 계속할 수 있고, 연결되면 기록이 자동으로 저장돼요.' : `기록 ${sync.pending}건을 아직 보내지 못했어요. 자동으로 다시 시도하고 있어요.`}</p>}
 
       {ut.phase === 'prep' && (prepReady ? <>

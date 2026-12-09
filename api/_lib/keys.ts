@@ -21,3 +21,7 @@ export function linkKeyTypes(env = process.env): Map<string, ParticipantType> {
   return m;
 }
 export const keyType = (key: string): ParticipantType | null => linkKeyTypes().get(key) ?? null;
+/** 링크 키 없이(또는 등록되지 않은 키로) 열어도 응답을 받는다. 이런 세션은 pilot 으로 저장해 연구(research) 데이터와 섞이지 않게 하고,
+ *  개발용 진단 화면(development)도 보여 주지 않는다. 등록된 키는 기존처럼 그 키의 유형을 쓴다. */
+export const KEYLESS_TYPE: ParticipantType = 'pilot';
+export const typeForKey = (key: string): ParticipantType => linkKeyTypes().get(key) ?? KEYLESS_TYPE;
